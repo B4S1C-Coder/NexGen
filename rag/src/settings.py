@@ -5,7 +5,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """RAG service settings loaded from environment variables."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -16,7 +15,7 @@ class Settings(BaseSettings):
     rag_port: int = Field(default=8002, validation_alias="RAG_PORT")
     log_level: str = Field(default="INFO", validation_alias="LOG_LEVEL")
     llamacpp_embed_server_url: str = Field(
-        default="http://localhost:8082",
+        default="http://localhost:11434",
         validation_alias="LLAMACPP_EMBED_SERVER_URL",
     )
     embedding_model: str = Field(
@@ -43,9 +42,6 @@ class Settings(BaseSettings):
         default="cross-encoder/ms-marco-MiniLM-L-6-v2",
         validation_alias="CROSS_ENCODER_MODEL",
     )
-    # Optional cut-off on the cross-encoder score. Off by default: ms-marco scores are raw
-    # logits whose range depends on the corpus (our runbooks score about -7..-11 for clearly
-    # relevant questions), so a fixed value like -2.0 silently drops every document.
     min_relevance_score: float | None = Field(
         default=None,
         validation_alias="MIN_RELEVANCE_SCORE",
@@ -75,8 +71,7 @@ class Settings(BaseSettings):
         validation_alias="MAX_DEBATE_ROUNDS",
     )
     docs_path: str = Field(default="data/docs")
-    # Debate LLM: any OpenAI-compatible chat API. OLLAMA_BASE_URL is the base without /v1
-    # (e.g. https://api.groq.com/openai for Groq).
+    auto_ingest: bool = Field(default=False, validation_alias="AUTO_INGEST")
     debate_llm_model: str = Field(default="llama3.2", validation_alias="DEBATE_LLM_MODEL")
     debate_llm_api_key: str = Field(default="", validation_alias="DEBATE_LLM_API_KEY")
     debate_llm_max_tokens: int = Field(default=300, validation_alias="DEBATE_LLM_MAX_TOKENS")

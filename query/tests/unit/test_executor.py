@@ -1,13 +1,3 @@
-"""Unit tests for ElasticsearchExecutor (executor.py).
-
-Uses unittest.mock to avoid needing a real Elasticsearch instance.
-Tests verify correct DSL construction, result extraction, and error handling.
-
-IMPORTANT: Tests use elasticsearch-py 9.x keyword argument style.
-The executor calls search(index=..., query=..., size=..., source=...)
-NOT search(index=..., body={...}).
-"""
-
 from __future__ import annotations
 
 from unittest.mock import AsyncMock
@@ -20,14 +10,6 @@ from nexgen_shared.errors import E003ElasticsearchTimeout
 
 
 def make_schema_ctx(indices: list[str] | None = None) -> SchemaContext:
-    """Build a minimal SchemaContext for testing.
-
-    Args:
-        indices: Index names to include. Pass [] for empty, None for default.
-
-    Returns:
-        SchemaContext with given indices and one dummy field.
-    """
     return SchemaContext(
         selected_indices=indices if indices is not None else ["logs-2026"],
         relevant_fields=[FieldMeta("service.name", "keyword")],
@@ -42,17 +24,6 @@ def make_es_response(
     timed_out: bool = False,
     shards_failed: int = 0,
 ) -> dict:
-    """Build a fake Elasticsearch _search response dict.
-
-    Args:
-        hits: List of _source dicts to include in the response.
-        total: Total hit count to report.
-        timed_out: Whether to simulate a timeout flag.
-        shards_failed: Number of failed shards to report.
-
-    Returns:
-        Dict mimicking the structure of a real ES _search response.
-    """
     return {
         "hits": {
             "total": {"value": total or len(hits)},
@@ -64,11 +35,9 @@ def make_es_response(
 
 
 class TestExecutorLifecycle:
-    """Tests for startup and shutdown lifecycle methods."""
 
     @pytest.mark.asyncio
     async def test_execute_before_startup_raises_runtime_error(self) -> None:
-        """Calling execute() without startup() must raise RuntimeError."""
         executor = ElasticsearchExecutor()
         with pytest.raises(RuntimeError, match="startup()"):
             await executor.execute(
@@ -77,11 +46,9 @@ class TestExecutorLifecycle:
 
 
 class TestExecutorHitsAndTotals:
-    """Tests for correct extraction of hits and totals from ES response."""
 
     @pytest.mark.asyncio
     async def test_returns_executor_result_instance(self) -> None:
-        """execute() must return an ExecutorResult."""
         executor = ElasticsearchExecutor()
         mock_client = AsyncMock()
         mock_client.search = AsyncMock(
@@ -96,7 +63,6 @@ class TestExecutorHitsAndTotals:
 
     @pytest.mark.asyncio
     async def test_hits_extracted_from_source(self) -> None:
-        """execute() must return _source contents as hits list."""
         executor = ElasticsearchExecutor()
         mock_client = AsyncMock()
         fake_hit = {"service": "payments", "level": "ERROR"}
@@ -113,7 +79,6 @@ class TestExecutorHitsAndTotals:
 
     @pytest.mark.asyncio
     async def test_total_count_extracted_correctly(self) -> None:
-        """execute() must report the correct total from ES response."""
         executor = ElasticsearchExecutor()
         mock_client = AsyncMock()
         mock_client.search = AsyncMock(
@@ -128,7 +93,6 @@ class TestExecutorHitsAndTotals:
 
     @pytest.mark.asyncio
     async def test_empty_hits_returns_empty_list(self) -> None:
-        """Zero hits from ES must produce an empty hits list."""
         executor = ElasticsearchExecutor()
         mock_client = AsyncMock()
         mock_client.search = AsyncMock(
@@ -144,7 +108,6 @@ class TestExecutorHitsAndTotals:
 
     @pytest.mark.asyncio
     async def test_timed_out_flag_propagated(self) -> None:
-        """timed_out=True in ES response must appear in ExecutorResult."""
         executor = ElasticsearchExecutor()
         mock_client = AsyncMock()
         mock_client.search = AsyncMock(
@@ -159,7 +122,6 @@ class TestExecutorHitsAndTotals:
 
     @pytest.mark.asyncio
     async def test_shards_failed_propagated(self) -> None:
-        """shards_failed count from ES response must appear in result."""
         executor = ElasticsearchExecutor()
         mock_client = AsyncMock()
         mock_client.search = AsyncMock(
@@ -174,11 +136,9 @@ class TestExecutorHitsAndTotals:
 
 
 class TestExecutorSearchParameters:
-    """Tests that the correct parameters are sent to Elasticsearch."""
 
     @pytest.mark.asyncio
     async def test_query_kwarg_sent_to_es(self) -> None:
-        """Executor must pass DSL as query= kwarg, not as body=."""
         executor = ElasticsearchExecutor()
         mock_client = AsyncMock()
         mock_client.search = AsyncMock(
@@ -191,14 +151,12 @@ class TestExecutorSearchParameters:
         )
 
         call_kwargs = mock_client.search.call_args.kwargs
-        # Must use query= kwarg (ES 9.x style), not body=
         assert "query" in call_kwargs
         assert "body" not in call_kwargs
         assert "term" in call_kwargs["query"] or "bool" in call_kwargs["query"]
 
     @pytest.mark.asyncio
     async def test_hard_cap_enforced(self) -> None:
-        """max_results must be capped at ES_MAX_RESULTS_HARD_CAP."""
         executor = ElasticsearchExecutor()
         executor._settings.es_max_results_hard_cap = 100
         mock_client = AsyncMock()
@@ -215,7 +173,6 @@ class TestExecutorSearchParameters:
 
     @pytest.mark.asyncio
     async def test_index_pattern_built_from_schema_ctx(self) -> None:
-        """Executor must search the indices from SchemaContext."""
         executor = ElasticsearchExecutor()
         mock_client = AsyncMock()
         mock_client.search = AsyncMock(
@@ -233,7 +190,6 @@ class TestExecutorSearchParameters:
 
     @pytest.mark.asyncio
     async def test_empty_indices_falls_back_to_wildcard(self) -> None:
-        """Empty selected_indices must search '*' (all indices)."""
         executor = ElasticsearchExecutor()
         mock_client = AsyncMock()
         mock_client.search = AsyncMock(
@@ -250,11 +206,9 @@ class TestExecutorSearchParameters:
 
 
 class TestExecutorErrorHandling:
-    """Tests for correct error handling and E003 propagation."""
 
     @pytest.mark.asyncio
     async def test_connection_error_raises_e003(self) -> None:
-        """ConnectionError from ES must raise E003ElasticsearchTimeout."""
         from elasticsearch import ConnectionError as ESConnectionError
 
         executor = ElasticsearchExecutor()
@@ -271,7 +225,6 @@ class TestExecutorErrorHandling:
 
     @pytest.mark.asyncio
     async def test_transport_error_raises_e003(self) -> None:
-        """TransportError from ES must also raise E003ElasticsearchTimeout."""
         from elasticsearch import TransportError
 
         executor = ElasticsearchExecutor()

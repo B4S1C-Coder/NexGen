@@ -1,12 +1,3 @@
-"""
-Benchmark for the Master orchestrator.
-
-    uv run python eval/run_eval.py --mode rules   # no LLM, instant
-    uv run python eval/run_eval.py --mode llm     # uses OPENAI_* settings from master/.env
-
-Each mode saves eval/results_<mode>.json; eval/RESULTS.md is rebuilt from whichever exist.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -20,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # make `src` importable
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from nexgen_shared.schemas import UserQuery  # noqa: E402
 
@@ -34,12 +25,10 @@ INTENT_PATH = MASTER_DIR / "data" / "intent_queries.json"
 
 
 def route_of(logs: bool, docs: bool) -> str:
-    """Name of the route an IntentResult took."""
     return "both" if logs and docs else "logs" if logs else "docs"
 
 
 class FallbackCounter(logging.Handler):
-    """Counts LLM calls that failed and silently fell back to the rules."""
 
     def __init__(self) -> None:
         super().__init__(logging.WARNING)
@@ -51,13 +40,11 @@ class FallbackCounter(logging.Handler):
 
 
 def percentile(values: list[float], pct: float) -> float:
-    """Simple nearest-rank percentile."""
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, round(pct / 100 * (len(ordered) - 1)))]
 
 
 async def evaluate(mode: str, delay: float) -> dict[str, Any]:
-    """Run the routing and root-cause benchmarks for one mode and return the numbers."""
     overrides: dict[str, Any] = {"MOCK_SERVICES": True}
     if mode == "rules":
         overrides["OPENAI_API_KEY"] = ""
@@ -65,7 +52,7 @@ async def evaluate(mode: str, delay: float) -> dict[str, Any]:
     if mode == "llm" and not settings.openai_api_key:
         raise SystemExit("--mode llm needs OPENAI_API_KEY in master/.env (see .env.example)")
     orchestrator = MasterOrchestrator(settings)
-    if mode == "llm":  # fail fast instead of quietly measuring the rules again
+    if mode == "llm":
         try:
             await ask_json(orchestrator.reasoner.llm, settings.openai_model_name,  # type: ignore[arg-type]
                            'Reply with JSON only: {"ok": true}', "ping")
@@ -74,7 +61,6 @@ async def evaluate(mode: str, delay: float) -> dict[str, Any]:
     fallbacks = FallbackCounter()
     logging.getLogger("src").addHandler(fallbacks)
 
-    # 1. Routing accuracy
     routing_misses, intent_ms = [], []
     queries = json.loads(INTENT_PATH.read_text())
     for item in queries:
@@ -85,11 +71,10 @@ async def evaluate(mode: str, delay: float) -> dict[str, Any]:
         if got != item["route"]:
             routing_misses.append({"question": item["q"], "expected": item["route"], "got": got})
 
-    # 2. Root cause on every scenario
     rows = []
     for i, scenario in enumerate(FixtureBackend().scenarios):
         if mode == "llm" and i > 0:
-            await asyncio.sleep(delay)  # stay inside free-tier rate limits
+            await asyncio.sleep(delay)
         query = UserQuery(
             query_id=f"eval-{scenario['id']}", raw_text=scenario["question"],
             session_id=f"eval-{mode}-{scenario['id']}", timestamp_utc=datetime.now(timezone.utc),
@@ -145,7 +130,6 @@ def frac(a: int, b: int) -> str:
 
 
 def write_markdown(results: dict[str, dict[str, Any]]) -> str:
-    """Build RESULTS.md from the saved results of each mode."""
     modes = [m for m in ("rules", "llm") if m in results]
     heads = {"rules": "Rules only", "llm": f"Rules + LLM ({results.get('llm', {}).get('model')})"}
 

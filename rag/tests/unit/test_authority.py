@@ -21,7 +21,6 @@ def _mock_metadata(tier: str, status: str, accepted: bool) -> ChunkMetadata:
 def test_authority_scoring():
     scorer = AuthorityScorer()
 
-    # Create chunks with identical base scores
     base_score = 10.0
 
     chunk_b = RankedChunk(
@@ -55,21 +54,14 @@ def test_authority_scoring():
     chunks = [chunk_deprecated, chunk_b, chunk_a, chunk_accepted]
     scored = scorer.score(chunks)
 
-    # Calculate expected logic:
-    # chunk_a: 10 * 1.25 = 12.5
-    # chunk_accepted: 10 * 1.15 = 11.5
-    # chunk_b: 10 * 1.0 = 10.0
-    # chunk_deprecated: 10 * 1.25 * 0.3 = 3.75
 
     assert len(scored) == 4
     
-    # Check ordering
     assert scored[0].chunk_id == "tier-a"
     assert scored[1].chunk_id == "tier-b-accepted"
     assert scored[2].chunk_id == "tier-b"
     assert scored[3].chunk_id == "deprecated"
 
-    # Check precise math
     assert scored[0].score == 12.5
     assert scored[1].score == 11.5
     assert scored[2].score == 10.0
@@ -77,7 +69,6 @@ def test_authority_scoring():
 
 
 def test_boost_still_helps_when_cross_encoder_score_is_negative():
-    """Same negative cross-encoder logit: the tier-A doc must rank ABOVE the tier-B doc."""
     tier_a = RankedChunk(chunk_id="a", content="", metadata=_mock_metadata("A", "resolved", False),
                          score=0.01, cross_encoder_score=-8.0)
     tier_b = RankedChunk(chunk_id="b", content="", metadata=_mock_metadata("B", "resolved", False),

@@ -1,0 +1,22 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Virtual envs / uv
+.venv/
+
+# Packaging/build artifacts
+*.egg-info/
+build/
+dist/
+**/__pycache__
+
+.vscode
+
+query/.env
+# End-to-end test output (tests/e2e/run.sh)
+tests/e2e/logs/

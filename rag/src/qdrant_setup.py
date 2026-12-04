@@ -12,14 +12,6 @@ def ensure_qdrant_collections(
     sparse_collection: str,
     dense_vector_size: int = DENSE_VECTOR_SIZE,
 ) -> None:
-    """Create the dense and sparse Qdrant collections when they do not exist.
-
-    Parameters:
-        client: Qdrant client used for collection management.
-        dense_collection: Collection name for dense vectors.
-        sparse_collection: Collection name for sparse vectors.
-        dense_vector_size: Dense embedding dimensionality.
-    """
 
     existing = {collection.name for collection in client.get_collections().collections}
 

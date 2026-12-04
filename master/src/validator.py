@@ -1,5 +1,3 @@
-"""Step 5b: reject candidate root causes that break simple, checkable facts."""
-
 from __future__ import annotations
 
 from pydantic import BaseModel
@@ -12,26 +10,17 @@ from src.topology import Topology
 
 
 class Verdict(BaseModel):
-    """Result of validating one hypothesis."""
 
     accepted: bool
     reason: str
 
 
 class ValidatorAgent:
-    """
-    Three deterministic checks, no LLM:
-      1. Topology: the symptom service must call the culprit (directly or indirectly),
-         otherwise the failure could not have reached it (error code E008).
-      2. Timing: the culprit must show a problem no later than the symptom's first error.
-      3. Grounding: the culprit must appear in the log evidence or the docs.
-    """
 
     def __init__(self, topology: Topology) -> None:
         self.topology = topology
 
     def validate(self, hypothesis: Hypothesis, context: RCASynthesisInput) -> Verdict:
-        """Run the three checks in order and return the first failure, or acceptance."""
         culprit, symptom = hypothesis.culprit_service, hypothesis.symptom_service
 
         if symptom in self.topology.graph and not self.topology.can_reach(symptom, culprit):

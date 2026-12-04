@@ -1,13 +1,3 @@
-"""
-RAGAS evaluation of the running RAG service. Opt-in, because it needs Qdrant,
-Ollama, the RAG service and an LLM key. Easiest way to run it: ``scripts/eval.sh``. Manually:
-
-    RUN_RAGAS=1 EVAL_LLM_API_KEY=... uv run pytest tests/eval/test_ragas.py -s
-
-Writes tests/eval/RESULTS.md and fails if context_precision < 0.75, faithfulness < 0.80
-or noise_sensitivity > 0.20.
-"""
-
 from __future__ import annotations
 
 import json
@@ -36,7 +26,7 @@ API_KEY = os.getenv("EVAL_LLM_API_KEY", "")
 EVAL_SET = Path(__file__).resolve().parents[2] / "data" / "ragas_eval.jsonl"
 DOCS = Path(__file__).resolve().parents[2] / "data" / "docs"
 RESULTS = Path(__file__).resolve().parent / "RESULTS.md"
-DELAY = float(os.getenv("EVAL_DELAY_SECONDS", "15"))  # free-tier tokens-per-minute limit
+DELAY = float(os.getenv("EVAL_DELAY_SECONDS", "15"))
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RUN_RAGAS") != "1" or not API_KEY, reason="set RUN_RAGAS=1 and EVAL_LLM_API_KEY to run"
@@ -49,7 +39,6 @@ def mean(values: list[float | None]) -> float:
 
 
 def retrieve(client: httpx.Client, i: int, question: str) -> dict:
-    """POST /knowledge, retrying once if the service is momentarily stalled."""
     for attempt in range(2):
         try:
             return client.post(f"{RAG_URL}/knowledge", timeout=180, json={

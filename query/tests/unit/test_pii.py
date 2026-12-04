@@ -1,9 +1,3 @@
-"""Unit tests for PIIMasker (pii.py).
-
-All tests are pure Python — no infrastructure needed.
-Each test verifies one specific PII pattern is correctly masked.
-"""
-
 from __future__ import annotations
 
 import pytest

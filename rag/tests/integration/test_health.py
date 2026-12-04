@@ -51,4 +51,3 @@ def test_ingest_endpoint_ok(mock_dense, mock_sparse, mock_reranker, mock_conflic
     }
 
 
-

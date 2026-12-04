@@ -7,7 +7,6 @@ from src.temporal import TemporalFilter
 
 
 def test_build_qdrant_filter():
-    """Test that build_qdrant_filter correctly uses not_after to create a Qdrant filter."""
     not_after_time = datetime(2026, 4, 6, 10, 0, 0, tzinfo=timezone.utc)
     request = KnowledgeRequest(
         query_id="test-123",

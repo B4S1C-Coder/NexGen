@@ -1,14 +1,3 @@
-"""Elasticsearch Executor — Stage 6 of the NL-to-KQL pipeline.
-
-Translates validated KQL to ES Query DSL via kql_dsl.py, executes the
-search against the live Elasticsearch cluster, and returns raw log hits.
-
-
-NOTE ON API: Uses elasticsearch-py 9.x keyword argument style.
-The body= parameter was deprecated in 8.x and removed in 9.x.
-All query parameters are passed as direct keyword arguments to search().
-"""
-
 from __future__ import annotations
 
 import logging
@@ -26,15 +15,7 @@ from .schema_linker import SchemaContext
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Settings
-# ---------------------------------------------------------------------------
-
 class ExecutorSettings(BaseSettings):
-    """Configuration for the Elasticsearch Executor.
-
-    All values are read from the query/.env file at startup.
-    """
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -49,20 +30,8 @@ class ExecutorSettings(BaseSettings):
     es_max_results_hard_cap: int = 2000
 
 
-# ---------------------------------------------------------------------------
-# Result dataclass
-# ---------------------------------------------------------------------------
-
 @dataclass
 class ExecutorResult:
-    """Raw result from Elasticsearch before PII masking.
-
-    Attributes:
-        hits: List of raw _source dicts from Elasticsearch.
-        total: Total number of matching documents in the index.
-        timed_out: True if Elasticsearch reported a timeout on this query.
-        shards_failed: Number of shards that failed during the search.
-    """
 
     hits: list[dict]
     total: int
@@ -70,47 +39,14 @@ class ExecutorResult:
     shards_failed: int
 
 
-# ---------------------------------------------------------------------------
-# ElasticsearchExecutor
-# ---------------------------------------------------------------------------
-
 class ElasticsearchExecutor:
-    """Executes KQL queries against a live Elasticsearch cluster.
-
-    Translates KQL to ES Query DSL internally using kql_dsl.py, then
-    uses the official elasticsearch-py async client to run the search.
-
-    The client uses ES 9.x keyword argument style — no body= parameter.
-
-    Usage:
-        executor = ElasticsearchExecutor()
-        await executor.startup()
-        result = await executor.execute(kql, schema_ctx, max_results=500)
-        await executor.shutdown()
-    """
 
     def __init__(self) -> None:
-        """Initialise with no client — call startup() before using."""
         self._settings = ExecutorSettings()
         self._client: AsyncElasticsearch | None = None
 
-    # ------------------------------------------------------------------
-    # Lifecycle
-    # ------------------------------------------------------------------
 
     async def startup(self) -> None:
-        """Create the async Elasticsearch client.
-
-        Should be called once during FastAPI app lifespan startup.
-        Does not perform a connection test — the first search call
-        will surface any connection problems.
-
-        Args:
-            None
-
-        Returns:
-            None
-        """
         self._client = AsyncElasticsearch(
             self._settings.elasticsearch_url,
             basic_auth=(
@@ -125,81 +61,46 @@ class ElasticsearchExecutor:
         )
 
     async def shutdown(self) -> None:
-        """Close the async Elasticsearch client connection.
-
-        Should be called during FastAPI app lifespan shutdown to
-        release network resources cleanly.
-
-        Args:
-            None
-
-        Returns:
-            None
-        """
         if self._client is not None:
             await self._client.close()
             logger.info("ElasticsearchExecutor shut down cleanly.")
 
-    # ------------------------------------------------------------------
-    # Core execution
-    # ------------------------------------------------------------------
 
     async def execute(
         self,
         kql: str,
         schema_ctx: SchemaContext,
         max_results: int,
+        time_range: tuple[str, str] | None = None,
     ) -> ExecutorResult:
-        """Translate KQL to DSL and execute the search against Elasticsearch.
-
-        Uses elasticsearch-py 9.x keyword argument style — parameters are
-        passed directly to search(), not via a body= dict. This is the
-        correct API for elasticsearch-py >= 8.0.
-
-        Enforces the hard cap from settings — max_results is silently
-        capped at ES_MAX_RESULTS_HARD_CAP regardless of what the caller
-        requests.
-
-        Args:
-            kql: A validated KQL query string from the KQLValidator.
-            schema_ctx: SchemaContext from SchemaLinker containing the
-                list of indices to search against.
-            max_results: Maximum number of hits to return. Capped at
-                ES_MAX_RESULTS_HARD_CAP from settings.
-
-        Returns:
-            ExecutorResult with hits list, total count, timed_out flag,
-            and shards_failed count.
-
-        Raises:
-            E003ElasticsearchTimeout: On ConnectionError or TransportError.
-            RuntimeError: If startup() was never called before execute().
-        """
         if self._client is None:
             raise RuntimeError(
                 "ElasticsearchExecutor.startup() must be called before execute()."
             )
 
-        # Enforce hard cap — never return more than the configured maximum
         capped_size = min(max_results, self._settings.es_max_results_hard_cap)
 
-        # Translate KQL string to ES Query DSL dict
-        dsl = kql_to_dsl(kql)
-        logger.debug("KQL: %s", kql)
-        logger.debug("Translated DSL query: %s", dsl.get("query"))
+        text_fields = {f.name for f in schema_ctx.relevant_fields if f.es_type in ("text", "match_only_text")}
+        dsl = kql_to_dsl(kql, text_fields)
+        query = dsl["query"]
+        if time_range and "@timestamp" not in kql:
+            query = {"bool": {"must": [query], "filter": [
+                {"range": {"@timestamp": {"gte": time_range[0], "lte": time_range[1]}}}
+            ]}}
+        logger.debug("KQL: %s -> %s", kql, query)
 
-        # Build index target — fall back to all indices if none specified
         indices = schema_ctx.selected_indices
         index_target = ",".join(indices) if indices else "*"
 
         try:
-            # ES 9.x style: pass query, size, source as direct kwargs
-            # NOT as body={"query": ..., "size": ...}
             response = await self._client.search(
                 index=index_target,
-                query=dsl["query"],
+                query=query,
                 size=capped_size,
                 source=True,
+                sort=[{"@timestamp": {"order": "asc", "unmapped_type": "date"}}],
+                ignore_unavailable=True,
+                allow_no_indices=True,
             )
         except ESConnectionError as exc:
             raise E003ElasticsearchTimeout(
@@ -210,7 +111,6 @@ class ElasticsearchExecutor:
                 f"Elasticsearch transport error during search: {exc}"
             ) from exc
 
-        # Extract results from ES response structure
         hits_container = response.get("hits", {})
         hit_list: list[dict] = [
             hit.get("_source", {})

@@ -19,7 +19,6 @@ dependencies = [
   "python-frontmatter>=1.1",
   "pypdf>=4.2",
   "nexgen-shared",
-  "llmlingua>=0.2.2",
 ]
 
 [dependency-groups]
@@ -37,4 +36,4 @@ where = ["."]
 include = ["src*"]
 
 [tool.uv.sources]
-nexgen-shared = { path = "../nexgen_shared" }
+nexgen-shared = { path = "../nexgen_shared", editable = true }

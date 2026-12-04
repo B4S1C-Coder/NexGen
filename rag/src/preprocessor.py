@@ -9,14 +9,6 @@ from .connectors.base import RawDocument, ensure_utc
 
 @dataclass(slots=True)
 class ProcessedChunk:
-    """A normalized text chunk produced from a raw source document.
-
-    Parameters:
-        chunk_id: Stable chunk identifier derived from the source document.
-        doc_id: Parent document identifier.
-        content: Chunk text after technical-ID tagging.
-        ordinal: Zero-based chunk position within the document.
-    """
 
     chunk_id: str
     doc_id: str
@@ -26,19 +18,6 @@ class ProcessedChunk:
 
 @dataclass(slots=True)
 class ChunkMetadata:
-    """Metadata attached to a processed chunk before indexing.
-
-    Parameters:
-        chunk_id: Stable chunk identifier.
-        doc_id: Parent document identifier.
-        source_type: Source class of the parent document.
-        source_uri: Source reference for citations.
-        authority_tier: ``A`` for authoritative sources, ``B`` otherwise.
-        created_at: Original document creation timestamp in UTC.
-        resolution_status: ``open``, ``resolved``, ``deprecated``, or ``unknown``.
-        is_accepted_answer: Whether the source represents an accepted fix.
-        recency_score: Index-time recency prior to query-time decay.
-    """
 
     chunk_id: str
     doc_id: str
@@ -53,15 +32,6 @@ class ChunkMetadata:
 
 @dataclass(slots=True)
 class RankedChunk:
-    """A chunk retrieved from Qdrant, optionally reranked.
-
-    Parameters:
-        chunk_id: Stable chunk identifier.
-        content: The text payload of the chunk.
-        metadata: Enriched metadata for the chunk.
-        score: Initial retrieval score (e.g. from Dense or Sparse search).
-        cross_encoder_score: Reranked score, populated post-retrieval.
-    """
 
     chunk_id: str
     content: str
@@ -71,7 +41,6 @@ class RankedChunk:
 
 
 class Preprocessor:
-    """Prepare raw source documents for retrieval-time indexing."""
 
     _RUNBOOK_CHUNK_SIZE = 512
     _RUNBOOK_OVERLAP = 64
@@ -88,14 +57,6 @@ class Preprocessor:
     _ERROR_CODE_PATTERN = re.compile(r"\b(?:ERR|E)[A-Z0-9_]{2,}\b")
 
     def chunk(self, doc: RawDocument) -> list[ProcessedChunk]:
-        """Split a raw document into processed chunks using source-specific rules.
-
-        Parameters:
-            doc: Source document to chunk.
-
-        Returns:
-            A list of ``ProcessedChunk`` values ready for metadata enrichment.
-        """
 
         text = doc.raw_text.strip()
         if not text:
@@ -132,15 +93,6 @@ class Preprocessor:
         ]
 
     def tag_technical_ids(self, text: str) -> str:
-        """Wrap technical identifiers in preservable tags before embedding.
-
-        Parameters:
-            text: Raw document text.
-
-        Returns:
-            The tagged text with IPs, trace IDs, hashes, file paths, and error
-            codes wrapped in ``<TAG:value>`` markers.
-        """
 
         patterns = [
             ("IP_ADDR", self._IP_PATTERN, 0),
@@ -175,15 +127,6 @@ class Preprocessor:
         return "".join(result)
 
     def enrich_metadata(self, chunk: ProcessedChunk, doc: RawDocument) -> ChunkMetadata:
-        """Derive retrieval metadata for a processed chunk.
-
-        Parameters:
-            chunk: Chunk produced from ``chunk()``.
-            doc: Parent raw document.
-
-        Returns:
-            A ``ChunkMetadata`` instance ready for indexing.
-        """
 
         resolution_status = self._resolution_status(doc)
         is_accepted_answer = self._is_accepted_answer(doc)
@@ -201,12 +144,6 @@ class Preprocessor:
         )
 
     def disentangle(self, raw_text: str) -> tuple[str, str]:
-        """Separate problem description from resolution in Slack threads.
-        
-        Returns:
-            A tuple of (problem_description, resolution).
-        """
-        # Fallback heuristic: Split thread roughly in half or by typical resolution keywords
         lines = raw_text.split("\n")
         problem_lines = []
         resolution_lines = []
@@ -223,7 +160,6 @@ class Preprocessor:
             else:
                 problem_lines.append(line)
                 
-        # If no resolution found by keywords, just return all as resolution so it gets indexed
         if not resolution_lines:
             resolution_lines = problem_lines
             problem_lines = []
@@ -231,7 +167,6 @@ class Preprocessor:
         return "\n".join(problem_lines).strip(), "\n".join(resolution_lines).strip()
 
     def _jira_chunks(self, text: str) -> list[str]:
-        """Split Jira content by comment boundaries and token-limit large comments."""
 
         sections = [section.strip() for section in re.split(r"\n\s*\n", text) if section.strip()]
         chunks: list[str] = []
@@ -240,7 +175,6 @@ class Preprocessor:
         return chunks
 
     def _slack_chunks(self, text: str) -> list[str]:
-        """Approximate Slack burst windowing with paragraph-level grouping."""
 
         bursts = [burst.strip() for burst in re.split(r"\n\s*\n", text) if burst.strip()]
         chunks: list[str] = []
@@ -249,7 +183,6 @@ class Preprocessor:
         return chunks
 
     def _token_chunks(self, text: str, chunk_size: int, overlap: int) -> list[str]:
-        """Split text into token-like word windows with optional overlap."""
 
         tokens = text.split()
         if not tokens:
@@ -267,7 +200,6 @@ class Preprocessor:
         return chunks
 
     def _resolution_status(self, doc: RawDocument) -> str:
-        """Infer a normalized resolution status from source metadata."""
 
         metadata = {str(key): value for key, value in doc.metadata.items()}
         raw_status = (
@@ -286,7 +218,6 @@ class Preprocessor:
         return "unknown"
 
     def _is_accepted_answer(self, doc: RawDocument) -> bool:
-        """Infer whether a document reflects an accepted resolution."""
 
         accepted = doc.metadata.get("is_accepted_answer")
         if isinstance(accepted, bool):
@@ -299,7 +230,6 @@ class Preprocessor:
         resolution_status: str,
         is_accepted_answer: bool,
     ) -> str:
-        """Assign authority tier based on the source type and status."""
 
         if doc.source_type == "runbook":
             return "A"

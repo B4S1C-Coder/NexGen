@@ -1,5 +1,3 @@
-"""Error hierarchy smoke tests."""
-
 from nexgen_shared.errors import (
     E001SchemaLinkingFailure,
     E002KqlSyntaxError,

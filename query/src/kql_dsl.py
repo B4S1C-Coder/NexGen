@@ -1,292 +1,200 @@
-"""KQL-to-DSL transpiler — converts Kibana Query Language strings into
-Elasticsearch Query DSL dicts that the REST API _search endpoint accepts.
-
-KQL syntax reference:
-https://www.elastic.co/docs/explore-analyze/query-filter/languages/kql
-
-Supported KQL patterns (all verified against official Elastic docs):
-  Term match:     service.name: "payments"
-  Numeric range:  http.status_code >= 400
-  Date math:      @timestamp >= now-1h  (no quotes for date math)
-  Boolean:        field: "a" AND field2: "b" OR NOT field3: "c"
-  Term set:       log.level: ("ERROR" OR "WARN")
-  Exists:         trace.id: *
-  Wildcard:       service.name: pay*
-  Nested:         user:{ first: "Alice" AND last: "White" }
-  Full-text:      message: "connection refused"
-
-"""
-
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 
-# ---------------------------------------------------------------------------
-# Public entry point
-# ---------------------------------------------------------------------------
-
-def kql_to_dsl(kql: str) -> dict:
-    """Translate a Kibana KQL query string into an Elasticsearch Query DSL dict.
-
-    The returned dict contains a top-level 'query' key ready to pass
-    directly to the elasticsearch-py 9.x search() method as query=...
-
-    Args:
-        kql: A KQL query string produced by the KQLGenerator, using
-             standard Kibana KQL syntax. No pipe clauses.
-
-    Returns:
-        Dict with structure {"query": <ES DSL query dict>}.
-
-    Example:
-        >>> kql_to_dsl('service.name: "auth" AND log.level: "ERROR"')
-        {'query': {'bool': {'must': [
-            {'term': {'service.name': 'auth'}},
-            {'term': {'log.level': 'ERROR'}}
-        ]}}}
-    """
-    kql = kql.strip()
-    if not kql:
-        return {"query": {"match_all": {}}}
-    return {"query": _parse_expression(kql)}
+class KQLSyntaxError(ValueError):
+    pass
 
 
-# ---------------------------------------------------------------------------
-# Expression parser — handles boolean operators
-# ---------------------------------------------------------------------------
-
-def _parse_expression(expr: str) -> dict:
-    """Recursively parse a KQL expression into an ES query DSL dict.
-
-    Processes boolean operators in correct KQL precedence order:
-    OR (lowest precedence) → AND → NOT → leaf expressions (highest).
-
-    Args:
-        expr: A KQL expression string, no leading/trailing whitespace.
-
-    Returns:
-        ES query DSL dict for the expression.
-    """
-    expr = expr.strip()
-    if not expr:
-        return {"match_all": {}}
-
-    # OR has lowest precedence — split on OR first
-    or_parts = _split_on_operator(expr, "OR")
-    if len(or_parts) > 1:
-        should_clauses = [_parse_expression(p) for p in or_parts]
-        return {
-            "bool": {
-                "should": should_clauses,
-                "minimum_should_match": 1,
-            }
-        }
-
-    # AND has next precedence
-    and_parts = _split_on_operator(expr, "AND")
-    if len(and_parts) > 1:
-        must_clauses = [_parse_expression(p) for p in and_parts]
-        return {"bool": {"must": must_clauses}}
-
-    # NOT prefix — case-insensitive
-    not_match = re.match(r"^NOT\s+(.+)$", expr, re.IGNORECASE)
-    if not_match:
-        inner = _parse_expression(not_match.group(1).strip())
-        return {"bool": {"must_not": [inner]}}
-
-    # Single leaf clause
-    return _parse_leaf(expr)
+@dataclass
+class Token:
+    kind: str
+    value: str
+    pos: int
 
 
-def _split_on_operator(expr: str, operator: str) -> list[str]:
-    """Split a KQL expression on a boolean keyword, respecting parentheses.
+_TOKEN_RE = re.compile(
+    r"""
+    (?P<WS>\s+)
+  | (?P<QUOTED>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')
+  | (?P<OP>>=|<=|>|<)
+  | (?P<LPAREN>\()
+  | (?P<RPAREN>\))
+  | (?P<LBRACE>\{)
+  | (?P<RBRACE>\})
+  | (?P<COLON>:)
+  | (?P<WORD>[^\s()"'{}<>:]+)
+    """,
+    re.VERBOSE,
+)
+_KEYWORDS = {"AND", "OR", "NOT"}
+_RANGE = {">=": "gte", "<=": "lte", ">": "gt", "<": "lt"}
 
-    Only splits on top-level occurrences of the operator — content
-    inside parentheses or curly braces is never split.
 
-    Args:
-        expr: The full KQL expression string.
-        operator: 'AND' or 'OR' (matched case-insensitively).
+def tokenize(kql: str) -> list[Token]:
+    tokens: list[Token] = []
+    pos = 0
+    while pos < len(kql):
+        match = _TOKEN_RE.match(kql, pos)
+        if match is None:
+            raise KQLSyntaxError(f"Unexpected character {kql[pos]!r} at position {pos}.")
+        kind = match.lastgroup or ""
+        value = match.group()
+        if kind == "QUOTED":
+            value = re.sub(r"\\(.)", r"\1", value[1:-1])
+        elif kind == "WORD" and value.upper() in _KEYWORDS:
+            kind = value.upper()
+        if kind != "WS":
+            tokens.append(Token(kind, value, match.start()))
+        pos = match.end()
+    return tokens
 
-    Returns:
-        List of sub-expression strings. Returns [expr] if no split found.
-    """
-    parts: list[str] = []
-    current_chars: list[str] = []
-    depth = 0
-    i = 0
 
-    while i < len(expr):
-        char = expr[i]
+class _Parser:
+    def __init__(self, kql: str, text_fields: set[str]) -> None:
+        self.tokens = tokenize(kql)
+        self.i = 0
+        self.text_fields = text_fields
+        self.prefix = ""
 
-        if char in "({":
-            depth += 1
-            current_chars.append(char)
-            i += 1
-            continue
+    def peek(self, offset: int = 0) -> Token | None:
+        j = self.i + offset
+        return self.tokens[j] if j < len(self.tokens) else None
 
-        if char in ")}":
-            depth -= 1
-            current_chars.append(char)
-            i += 1
-            continue
+    def take(self, kind: str) -> Token:
+        token = self.peek()
+        if token is None or token.kind != kind:
+            where = f"at position {token.pos}" if token else "at end of query"
+            raise KQLSyntaxError(f"Expected {kind} {where}.")
+        self.i += 1
+        return token
 
-        # Only attempt operator matching at depth 0 (top level)
-        if depth == 0:
-            remaining = expr[i:]
-            # Operator must be surrounded by whitespace to avoid
-            # matching field names that contain the operator as substring
-            pattern = rf"^{operator}(?=\s)"
-            match = re.match(pattern, remaining, re.IGNORECASE)
-            if match:
-                part = "".join(current_chars).strip()
-                if part:
-                    parts.append(part)
-                current_chars = []
-                i += len(match.group(0))
-                # Skip whitespace after operator
-                while i < len(expr) and expr[i].isspace():
-                    i += 1
+    def at(self, *kinds: str) -> bool:
+        token = self.peek()
+        return token is not None and token.kind in kinds
+
+    def parse(self) -> dict:
+        if not self.tokens:
+            return {"match_all": {}}
+        query = self.expr()
+        if self.peek() is not None:
+            raise KQLSyntaxError(f"Unexpected {self.peek().value!r} at position {self.peek().pos}.")
+        return query
+
+    def expr(self) -> dict:
+        parts = [self.and_()]
+        while self.at("OR"):
+            self.i += 1
+            parts.append(self.and_())
+        return parts[0] if len(parts) == 1 else {"bool": {"should": parts, "minimum_should_match": 1}}
+
+    def and_(self) -> dict:
+        parts = [self.not_()]
+        while self.at("AND"):
+            self.i += 1
+            parts.append(self.not_())
+        return parts[0] if len(parts) == 1 else {"bool": {"must": parts}}
+
+    def not_(self) -> dict:
+        if self.at("NOT"):
+            self.i += 1
+            return {"bool": {"must_not": [self.not_()]}}
+        return self.primary()
+
+    def primary(self) -> dict:
+        if self.at("LPAREN"):
+            self.i += 1
+            inner = self.expr()
+            self.take("RPAREN")
+            return inner
+        token = self.peek()
+        if token is None:
+            raise KQLSyntaxError("Expected a clause at end of query.")
+        nxt = self.peek(1)
+        if token.kind == "WORD" and nxt is not None and nxt.kind in ("COLON", "OP"):
+            return self.field_clause()
+        if token.kind in ("WORD", "QUOTED"):
+            words = []
+            while self.at("WORD", "QUOTED"):
+                words.append(self.tokens[self.i].value)
+                self.i += 1
+            if words == ["*"]:
+                return {"match_all": {}}
+            return {"multi_match": {"query": " ".join(words), "fields": ["*"]}}
+        raise KQLSyntaxError(f"Unexpected {token.value!r} at position {token.pos}.")
+
+    def field_clause(self) -> dict:
+        field = self.prefix + self.take("WORD").value
+        if self.at("OP"):
+            op = self.take("OP").value
+            if not self.at("WORD", "QUOTED"):
+                raise KQLSyntaxError(f"Range on '{field}' has no value.")
+            value = self.tokens[self.i].value
+            self.i += 1
+            return {"range": {field: {_RANGE[op]: value}}}
+        self.take("COLON")
+        if self.at("LBRACE"):
+            self.i += 1
+            path = field.split(".")[0]
+            saved, self.prefix = self.prefix, field + "."
+            inner = self.expr()
+            self.prefix = saved
+            self.take("RBRACE")
+            return {"nested": {"path": path, "query": inner}}
+        if self.at("LPAREN"):
+            return self.value_group(field)
+        if self.at("QUOTED"):
+            return self.leaf(field, self.take("QUOTED").value, quoted=True)
+        if not self.at("WORD"):
+            raise KQLSyntaxError(f"Field '{field}' has a colon but no value.")
+        words = []
+        while self.at("WORD") and not (self.peek(1) and self.peek(1).kind in ("COLON", "OP")):
+            words.append(self.take("WORD").value)
+        if not words:
+            raise KQLSyntaxError(f"Field '{field}' has a colon but no value.")
+        return self.leaf(field, " ".join(words), quoted=False)
+
+    def value_group(self, field: str) -> dict:
+        self.take("LPAREN")
+        values, ops = [], set()
+        while True:
+            if self.at("QUOTED", "WORD"):
+                values.append(self.tokens[self.i].value)
+                self.i += 1
+            else:
+                raise KQLSyntaxError(f"Expected a value in the list for '{field}'.")
+            if self.at("OR", "AND"):
+                ops.add(self.tokens[self.i].kind)
+                self.i += 1
                 continue
+            break
+        self.take("RPAREN")
+        if ops == {"AND"}:
+            return {"bool": {"must": [self.leaf(field, v, quoted=True) for v in values]}}
+        if field in self.text_fields:
+            return {"bool": {"should": [self.leaf(field, v, True) for v in values], "minimum_should_match": 1}}
+        return {"terms": {field: values}} if len(values) > 1 else self.leaf(field, values[0], True)
 
-        current_chars.append(char)
-        i += 1
-
-    last_part = "".join(current_chars).strip()
-    if last_part:
-        parts.append(last_part)
-
-    # Return original expression if no split occurred
-    return parts if len(parts) > 1 else [expr]
-
-
-# ---------------------------------------------------------------------------
-# Leaf expression parser — handles individual KQL clauses
-# ---------------------------------------------------------------------------
-
-def _parse_leaf(expr: str) -> dict:
-    """Parse a single KQL clause (no top-level AND/OR/NOT) into an ES query dict.
-
-    Handles in order:
-      1. Parenthesised group   → recurse into inner expression
-      2. Nested field query    → field:{ sub AND sub }
-      3. Range query           → field >= value / field <= value
-      4. Term set              → field: (v1 OR v2)
-      5. Exists                → field: *
-      6. Wildcard              → field: val*
-      7. Quoted term           → field: "value"  (exact keyword match)
-      8. Unquoted match        → field: value    (full-text search)
-      9. Fallback              → multi_match across all fields
-
-    Args:
-        expr: A single KQL clause string with no top-level boolean operators.
-
-    Returns:
-        ES query DSL dict for this clause.
-    """
-    expr = expr.strip()
-
-    # 1. Unwrap balanced outer parentheses
-    if expr.startswith("(") and expr.endswith(")"):
-        inner = expr[1:-1].strip()
-        if _parens_balanced(inner):
-            return _parse_expression(inner)
-
-    # 2. Nested field query: field:{ subexpr }
-    nested_match = re.match(
-        r"^([\w.@]+)\s*:\s*\{(.+)\}$", expr, re.DOTALL
-    )
-    if nested_match:
-        field = nested_match.group(1)
-        sub_expr = nested_match.group(2).strip()
-        # The nested path is the root field name (before first dot)
-        nested_path = field.split(".")[0]
-        inner_query = _parse_expression(sub_expr)
-        return {
-            "nested": {
-                "path": nested_path,
-                "query": inner_query,
-            }
-        }
-
-    # 3. Range query: field >= value / field <= value / field > / field 
-    # Value pattern: word chars, dots, dashes, slashes (covers date math)
-    # Deliberately restricted — does NOT match trailing junk
-    range_match = re.match(
-        r"^([\w.@]+)\s*([><=!]{1,2})\s*([\w.\-/:]+)$",
-        expr,
-    )
-    if range_match:
-        field = range_match.group(1)
-        operator = range_match.group(2).strip()
-        value = range_match.group(3).strip().strip('"').strip("'")
-        op_map = {">=": "gte", "<=": "lte", ">": "gt", "<": "lt"}
-        es_op = op_map.get(operator)
-        if es_op:
-            return {"range": {field: {es_op: value}}}
-
-    # 4. Field-colon expressions
-    colon_match = re.match(r"^([\w.@]+)\s*:\s*(.+)$", expr, re.DOTALL)
-    if colon_match:
-        field = colon_match.group(1)
-        value_part = colon_match.group(2).strip()
-
-        # 4a. Exists: field: *
-        if value_part == "*":
+    def leaf(self, field: str, value: str, quoted: bool) -> dict:
+        if not quoted and value == "*":
             return {"exists": {"field": field}}
-
-        # 4b. Term set: field: (v1 OR v2 OR v3)
-        if (
-            value_part.startswith("(")
-            and value_part.endswith(")")
-            and "OR" in value_part.upper()
-        ):
-            inner = value_part[1:-1]
-            values = [
-                v.strip().strip('"').strip("'")
-                for v in re.split(r"\s+OR\s+", inner, flags=re.IGNORECASE)
-            ]
-            return {"terms": {field: values}}
-
-        # 4c. Wildcard: field: val* (no quotes, contains asterisk)
-        if "*" in value_part and not value_part.startswith('"'):
-            value_clean = value_part.strip("'\"")
-            return {"wildcard": {field: {"value": value_clean}}}
-
-        # 4d. Quoted string → term query (exact keyword match)
-        quoted = re.match(r'^"(.+)"$', value_part) or re.match(
-            r"^'(.+)'$", value_part
-        )
+        if not quoted and "*" in value:
+            return {"wildcard": {field: {"value": value}}}
         if quoted:
-            return {"term": {field: quoted.group(1)}}
-
-        # 4e. Unquoted → match query (full-text search)
-        return {"match": {field: value_part}}
-
-    # Fallback — treat entire expression as multi-match across all fields
-    return {"multi_match": {"query": expr, "fields": ["*"]}}
+            if field in self.text_fields:
+                return {"match_phrase": {field: value}}
+            return {"term": {field: value}}
+        return {"match": {field: value}}
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+def parse_kql(kql: str, text_fields: set[str] | None = None) -> dict:
+    return _Parser(kql.strip(), text_fields or set()).parse()
 
-def _parens_balanced(expr: str) -> bool:
-    """Check that parentheses and braces in an expression are balanced.
 
-    Args:
-        expr: Any string to check for balanced delimiters.
-
-    Returns:
-        True if all opening delimiters have matching closing ones.
-    """
-    depth = 0
-    for char in expr:
-        if char in "({":
-            depth += 1
-        elif char in ")}":
-            depth -= 1
-        if depth < 0:
-            return False
-    return depth == 0
+def kql_to_dsl(kql: str, text_fields: set[str] | None = None) -> dict:
+    try:
+        return {"query": parse_kql(kql, text_fields)}
+    except KQLSyntaxError:
+        return {"query": {"simple_query_string": {"query": kql, "default_operator": "and"}}}

@@ -1,15 +1,3 @@
-"""
-End-to-end test of the whole NexGen stack: real Elasticsearch, Qdrant, Query, RAG and Master.
-tests/e2e/run.sh starts everything and calls this script in two phases:
-
-    setup  - create one Elasticsearch log index per service
-    run    - ingest RAG's documents (rag/data/docs), then replay each incident from master/data/scenarios.json:
-             load its logs into Elasticsearch (shifted to "now"), ask Master the incident's question
-             over HTTP, and compare the root cause Master reports with the expected one.
-
-Results are written to tests/e2e/RESULTS.md.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -42,17 +30,15 @@ MAPPING = {
 
 
 def setup() -> None:
-    """Create <service>-logs indices (before Query starts, so its schema cache sees them)."""
     with httpx.Client(timeout=30) as client:
         for service in SERVICES:
             response = client.put(f"{ES}/{service}-logs", json=MAPPING)
-            if response.status_code not in (200, 400):  # 400 = index already exists
+            if response.status_code not in (200, 400):
                 response.raise_for_status()
     print(f"setup: {len(SERVICES)} log indices")
 
 
 def load_incident(client: httpx.Client, scenario: dict[str, Any]) -> None:
-    """Replace all log documents with this incident's logs, shifted so the last line is 1 minute ago."""
     client.post(f"{ES}/*-logs/_delete_by_query?refresh=true&conflicts=proceed",
                 json={"query": {"match_all": {}}}).raise_for_status()
     times = [datetime.fromisoformat(f"{DATA['date']}T{row[0]}+00:00") for row in scenario["logs"]]
@@ -72,7 +58,6 @@ def load_incident(client: httpx.Client, scenario: dict[str, Any]) -> None:
 
 
 def run(delay: float, limit: int | None) -> None:
-    """Ingest runbooks, replay incidents through Master, and write RESULTS.md."""
     rows = []
     with httpx.Client(timeout=300) as client:
         ingest = client.post(f"{RAG}/ingest", json={"source_type": "local_file", "full_reindex": True})
@@ -82,7 +67,7 @@ def run(delay: float, limit: int | None) -> None:
         scenarios = DATA["scenarios"][:limit]
         for i, scenario in enumerate(scenarios):
             if i:
-                time.sleep(delay)  # stay inside the LLM free-tier tokens-per-minute limit
+                time.sleep(delay)
             load_incident(client, scenario)
             started = time.perf_counter()
             report = client.post(f"{MASTER}/query", json={
@@ -106,7 +91,6 @@ def run(delay: float, limit: int | None) -> None:
 
 
 def write_results(rows: list[dict[str, Any]]) -> None:
-    """Write tests/e2e/RESULTS.md."""
     correct = sum(r["correct"] for r in rows)
     seconds = sorted(r["seconds"] for r in rows)
     p95 = seconds[min(len(seconds) - 1, round(0.95 * (len(seconds) - 1)))]

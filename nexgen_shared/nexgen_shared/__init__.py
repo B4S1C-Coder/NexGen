@@ -1,5 +1,3 @@
-"""Shared contracts for NexGen services."""
-
 from nexgen_shared.errors import (
     E001SchemaLinkingFailure,
     E002KqlSyntaxError,
@@ -13,6 +11,10 @@ from nexgen_shared.errors import (
 )
 from nexgen_shared.logging import configure_structlog, get_logger
 from nexgen_shared.schemas import (
+    Alert,
+    AnomalyReport,
+    AnomalyRequest,
+    ServiceAnomaly,
     KnowledgeChunk,
     KnowledgeRequest,
     KnowledgeResult,
@@ -29,6 +31,10 @@ from nexgen_shared.schemas import (
 )
 
 __all__ = [
+    "Alert",
+    "AnomalyReport",
+    "AnomalyRequest",
+    "ServiceAnomaly",
     "E001SchemaLinkingFailure",
     "E002KqlSyntaxError",
     "E003ElasticsearchTimeout",

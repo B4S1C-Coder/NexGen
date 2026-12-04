@@ -8,7 +8,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY nexgen_shared/ /app/nexgen_shared/
 COPY rag/ /app/rag/
 
-RUN pip install --no-cache-dir -e /app/nexgen_shared \
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
+  && pip install --no-cache-dir -e /app/nexgen_shared \
   && pip install --no-cache-dir -e /app/rag
 
 WORKDIR /app/rag

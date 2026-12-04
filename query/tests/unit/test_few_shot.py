@@ -1,5 +1,3 @@
-"""Unit tests for FewShotSelector (few_shot.py)."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -36,7 +34,7 @@ async def test_select_ranks_by_shared_words(tmp_path: Path) -> None:
     results = await selector.select("show me payments errors")
 
     assert [r.kql for r in results] == ["k2", "k3"]
-    assert results[0].score == 3.0  # show, payments, errors
+    assert results[0].score == 3.0
 
 
 async def test_select_before_startup_returns_empty() -> None:

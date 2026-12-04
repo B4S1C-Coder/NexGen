@@ -20,3 +20,9 @@ dist/
 query/.env
 # End-to-end test output (tests/e2e/run.sh)
 tests/e2e/logs/
+telemetry/.env
+telemetry/data/benchmarks/
+telemetry/data/templates.json
+master/.env
+/.env
+logs-in/*.log

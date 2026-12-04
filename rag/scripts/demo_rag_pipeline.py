@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""NexGen RAG Pipeline — Interactive Multi-Source Demo.
-
-A comprehensive terminal demo that showcases the full RAG pipeline with:
-  • Multi-source fetching (Slack, Jira, Confluence runbooks)
-  • Interactive query mode — type your own questions
-  • Conflict detection via NLI model
-  • Real LLMLingua-2 context compression
-  • Technical ID preservation
-  • Unit test execution
-  • Live FastAPI server mode (curl-ready)
-
-Usage:
-    cd rag/
-    uv run python scripts/demo_rag_pipeline.py
-"""
 
 from __future__ import annotations
 
@@ -28,9 +13,6 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-# ---------------------------------------------------------------------------
-# Terminal formatting
-# ---------------------------------------------------------------------------
 
 BOLD = ""
 DIM = ""
@@ -117,17 +99,10 @@ def deterministic_vector(text: str, size: int = 768) -> list[float]:
     return values
 
 
-# ---------------------------------------------------------------------------
-# Source documents — multi-source corpus
-# ---------------------------------------------------------------------------
-
-
 def build_corpus():
-    """Build a rich corpus spanning Slack, Jira, Runbooks, with one contradictory pair."""
     from src.connectors.base import RawDocument
 
     return [
-        # -- RUNBOOK: payments DB failover ------------------------
         RawDocument(
             doc_id="runbook-payments-db-failover",
             source_type="runbook",
@@ -161,7 +136,6 @@ def build_corpus():
             author="ops-team",
             metadata={"authority_tier": "A", "resolution_status": "resolved"},
         ),
-        # -- SLACK: incident resolution thread --------------------
         RawDocument(
             doc_id="slack-C04PAYMENTS-1722850200",
             source_type="slack",
@@ -182,7 +156,6 @@ def build_corpus():
             author="oncall-dave",
             metadata={"resolution_status": "resolved", "channel": "#incidents"},
         ),
-        # -- JIRA: follow-up ticket -------------------------------
         RawDocument(
             doc_id="jira-PAY-2847",
             source_type="jira",
@@ -213,7 +186,6 @@ def build_corpus():
             author="dave.kumar",
             metadata={"resolution_status": "open", "jira_status": "In Progress", "is_accepted_answer": False},
         ),
-        # -- CONTRADICTORY DOC: old wiki (says restart, not failover) --
         RawDocument(
             doc_id="runbook-payments-legacy-restart",
             source_type="runbook",
@@ -237,7 +209,6 @@ def build_corpus():
             author="legacy-ops",
             metadata={"authority_tier": "A", "resolution_status": "deprecated"},
         ),
-        # -- RUNBOOK: auth service (noise / relevance contrast) ---
         RawDocument(
             doc_id="runbook-auth-rate-limiting",
             source_type="runbook",
@@ -256,7 +227,6 @@ def build_corpus():
             author="platform-team",
             metadata={"authority_tier": "A", "resolution_status": "resolved"},
         ),
-        # -- GITHUB PR: infra#491 — extra doc for compression demo -
         RawDocument(
             doc_id="github-infra-491",
             source_type="github",
@@ -286,13 +256,7 @@ def build_corpus():
     ]
 
 
-# ---------------------------------------------------------------------------
-# Shared pipeline infrastructure
-# ---------------------------------------------------------------------------
-
-
 class PipelineContext:
-    """Holds all initialised pipeline components for reuse across queries."""
 
     def __init__(self) -> None:
         from qdrant_client import QdrantClient, models as qm
@@ -327,7 +291,7 @@ class PipelineContext:
         self.fusion = WRRFFusion(self.settings)
         self.reranker = CrossEncoderReranker(self.settings)
         self.scorer = AuthorityScorer()
-        self.compactor = LLMLingua2Compactor(model_name=None)  # extractive fallback
+        self.compactor = LLMLingua2Compactor(model_name=None)
         self.conflict_detector = ConflictDetector(self.settings)
         self.id_layer = TechnicalIDPreservationLayer()
 
@@ -376,13 +340,7 @@ class PipelineContext:
         return len(self.all_chunks)
 
 
-# ---------------------------------------------------------------------------
-# Multi-source fetch display
-# ---------------------------------------------------------------------------
-
-
 def display_fetch(docs):
-    """Show simulated multi-source fetching."""
     section("STAGE 1 — Multi-Source Document Fetching", "")
 
     sources = {}
@@ -409,20 +367,13 @@ def display_fetch(docs):
     info("Total documents", f"{len(docs)} across {len(sources)} sources")
 
 
-# ---------------------------------------------------------------------------
-# Pipeline query execution
-# ---------------------------------------------------------------------------
-
-
 def run_query(ctx: PipelineContext, query: str, budget: int = 400, show_conflict: bool = True):
-    """Execute the full retrieval pipeline for a single query."""
     from src.qdrant_setup import SPARSE_VECTOR_NAME
     from src.preprocessor import RankedChunk, ChunkMetadata
     from datetime import datetime as dt
 
     t0 = time.perf_counter()
 
-    # -- Request display ------------------------------------------
     section("INCOMING QUERY", "")
     print(f"""
   ┌--------------------------------------------------------------┐
@@ -432,7 +383,6 @@ def run_query(ctx: PipelineContext, query: str, budget: int = 400, show_conflict
     --------------------------------------------------------------┘
 """)
 
-    # -- Retrieval ------------------------------------------------
     section("STAGE A — Hybrid Retrieval + Fusion", "")
 
     query_vec = deterministic_vector(query)
@@ -474,7 +424,6 @@ def run_query(ctx: PipelineContext, query: str, budget: int = 400, show_conflict
     fused = ctx.fusion.fuse(dense_chunks, sparse_chunks, w_d, w_s)
     step(f"WRRF Fusion: {len(fused)} unique chunks (w_dense={w_d}, w_sparse={w_s})")
 
-    # -- Reranking ------------------------------------------------
     section("STAGE B — Cross-Encoder Reranking + Authority", "")
 
     reranked = ctx.reranker.rerank(query, fused[:10])
@@ -495,7 +444,6 @@ def run_query(ctx: PipelineContext, query: str, budget: int = 400, show_conflict
         print(f"      {snippet}")
         print()
 
-    # -- Conflict detection ---------------------------------------
     if show_conflict:
         section("STAGE C — Conflict Detection (NLI)", "")
 
@@ -511,7 +459,6 @@ def run_query(ctx: PipelineContext, query: str, budget: int = 400, show_conflict
       {textwrap.shorten(cp.chunk_j.content, width=65, placeholder="...")}
     -------------------------------------------------------""")
 
-            # Resolution: keep higher-scoring chunk (debate needs Ollama)
             step(f"Resolution: keeping higher-scoring chunk (debate requires LLM)")
             for cp in conflicts:
                 loser = cp.chunk_j if cp.chunk_i.score >= cp.chunk_j.score else cp.chunk_i
@@ -520,7 +467,6 @@ def run_query(ctx: PipelineContext, query: str, budget: int = 400, show_conflict
         else:
             step(f"No contradictions detected among top chunks *")
 
-    # -- Compaction -----------------------------------------------
     section("STAGE D — LLMLingua-2 Compaction + ID Preservation", "")
 
     original_texts = [c.content for c in top]
@@ -537,7 +483,6 @@ def run_query(ctx: PipelineContext, query: str, budget: int = 400, show_conflict
         step(f"Tokens: {original_tokens} (within budget of {budget} — no compression needed)")
         compressed_tokens = original_tokens
 
-    # ID preservation
     orig_tags = len(set(m.group() for t in original_texts for m in _TAG_RE.finditer(t)))
     pres = ctx.id_layer.verify_and_reinject(original_texts, compressed)
     preserved = orig_tags - pres.total_reinjections
@@ -553,7 +498,6 @@ def run_query(ctx: PipelineContext, query: str, budget: int = 400, show_conflict
 
     final_tokens = len(pres.text.split()) if pres.text else 0
 
-    # -- Final result ---------------------------------------------
     section("RESULT — KnowledgeResult", "")
 
     retrieved_at = datetime.now(UTC)
@@ -590,15 +534,9 @@ def run_query(ctx: PipelineContext, query: str, budget: int = 400, show_conflict
     print()
 
 
-# ---------------------------------------------------------------------------
-# Main menu
-# ---------------------------------------------------------------------------
-
-
 async def main() -> None:
     banner()
 
-    # -- Initialise once ------------------------------------------
     section("INITIALISING PIPELINE", "")
 
     step("Loading pipeline components...")
@@ -620,7 +558,6 @@ async def main() -> None:
     total_tags = sum(len(_TAG_RE.findall(c.content)) for c in ctx.all_chunks)
     info("Technical IDs tagged", f"{total_tags}")
 
-    # -- Interactive loop -----------------------------------------
     while True:
         print(f"""
                                                                   

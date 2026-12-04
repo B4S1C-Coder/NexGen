@@ -1,91 +1,124 @@
 name: nexgen
 
-# Infrastructure + the three services. The LLM is a hosted OpenAI-compatible API (Groq);
-# embeddings come from Ollama running on the host (not containerised).
 services:
-  elasticsearch:          # log storage, searched by the Query service
+  elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
       - ES_JAVA_OPTS=-Xms1g -Xmx1g
-    ports:
-      - "9200:9200"
-    volumes:
-      - es_data:/usr/share/elasticsearch/data
-    networks:
-      - nexgen-net
+    ports: ["9200:9200"]
+    volumes: [es_data:/usr/share/elasticsearch/data]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      retries: 30
 
-  qdrant:                 # vector store for the RAG service
+  qdrant:
     image: qdrant/qdrant:v1.9.3
-    ports:
-      - "6333:6333"
-    volumes:
-      - qdrant_data:/qdrant/storage
-    networks:
-      - nexgen-net
+    ports: ["6333:6333"]
+    volumes: [qdrant_data:/qdrant/storage]
 
-  redis:                  # Master session history (Master falls back to memory without it)
+  redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    networks:
-      - nexgen-net
+    ports: ["6379:6379"]
+    volumes: [redis_data:/data]
 
-  master:
-    build:
-      context: .
-      dockerfile: master/Dockerfile
-    env_file:
-      - ./master/.env           # OPENAI_API_KEY etc.
+  ollama:
+    image: ollama/ollama:latest
+    ports: ["11434:11434"]
+    volumes: [ollama_data:/root/.ollama]
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on: [ollama]
     environment:
-      - MOCK_SERVICES=false
-      - QUERY_SERVICE_URL=http://query:8001
-      - RAG_SERVICE_URL=http://rag:8002
-      - REDIS_URL=redis://redis:6379/0
-    ports:
-      - "8000:8000"
+      OLLAMA_HOST: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-llama3.2}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until ollama list >/dev/null 2>&1; do sleep 2; done
+        ollama pull nomic-embed-text
+        case "$$LLM_BASE_URL" in *ollama*) ollama pull "$$LLM_MODEL";; esac
+    restart: "no"
+
+  telemetry:
+    build: { context: ., dockerfile: telemetry/Dockerfile }
+    environment:
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      TEMPLATE_STORE_PATH: /data/templates.json
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    ports: ["8003:8003"]
+    volumes: [telemetry_data:/data]
     depends_on:
-      - redis
-    networks:
-      - nexgen-net
+      elasticsearch: { condition: service_healthy }
 
   query:
-    build:
-      context: .
-      dockerfile: query/Dockerfile
+    build: { context: ., dockerfile: query/Dockerfile }
     environment:
-      - ELASTICSEARCH_URL=http://elasticsearch:9200
-      - GROQ_API_KEY=${GROQ_API_KEY:-}
-      - GROQ_MODEL=openai/gpt-oss-20b
-    ports:
-      - "8001:8001"
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      GROQ_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      GROQ_API_KEY: ${LLM_API_KEY:-}
+      GROQ_MODEL: ${LLM_MODEL:-llama3.2}
+      GENERATOR_MAX_TOKENS: "2000"
+    ports: ["8001:8001"]
     depends_on:
-      - elasticsearch
-    networks:
-      - nexgen-net
+      elasticsearch: { condition: service_healthy }
 
   rag:
-    build:
-      context: .
-      dockerfile: rag/Dockerfile
+    build: { context: ., dockerfile: rag/Dockerfile }
     environment:
-      - QDRANT_URL=http://qdrant:6333
-      - LLAMACPP_EMBED_SERVER_URL=http://host.docker.internal:11434   # Ollama on the host
-    ports:
-      - "8002:8002"
-    depends_on:
-      - qdrant
-    networks:
-      - nexgen-net
+      QDRANT_URL: http://qdrant:6333
+      LLAMACPP_EMBED_SERVER_URL: http://ollama:11434
+      OLLAMA_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      DEBATE_LLM_API_KEY: ${LLM_API_KEY:-}
+      DEBATE_LLM_MODEL: ${LLM_MODEL:-llama3.2}
+      AUTO_INGEST: "true"
+    ports: ["8002:8002"]
+    volumes: [hf_cache:/root/.cache/huggingface]
+    depends_on: [qdrant, ollama]
 
-networks:
-  nexgen-net:
-    driver: bridge
+  master:
+    build: { context: ., dockerfile: master/Dockerfile }
+    environment:
+      MOCK_SERVICES: "false"
+      QUERY_SERVICE_URL: http://query:8001
+      RAG_SERVICE_URL: http://rag:8002
+      TELEMETRY_SERVICE_URL: http://telemetry:8003
+      REDIS_URL: redis://redis:6379/0
+      OPENAI_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      OPENAI_API_KEY: ${LLM_API_KEY:-}
+      OPENAI_MODEL_NAME: ${LLM_MODEL:-llama3.2}
+      LOG_LOOKBACK: ${LOG_LOOKBACK:-now-1h}
+    ports: ["8000:8000"]
+    depends_on: [redis, query, rag, telemetry]
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.13.4
+    profiles: [elk]
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports: ["5601:5601"]
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.13.4
+    profiles: [elk]
+    environment:
+      LS_JAVA_OPTS: -Xms256m -Xmx256m
+      XPACK_MONITORING_ENABLED: "false"
+    volumes:
+      - ./deploy/logstash/pipeline.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ./logs-in:/logs-in:ro
+    depends_on: [telemetry]
 
 volumes:
   es_data:
   qdrant_data:
   redis_data:
+  ollama_data:
+  telemetry_data:
+  hf_cache:

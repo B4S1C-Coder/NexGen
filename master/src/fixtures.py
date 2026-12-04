@@ -1,17 +1,8 @@
-"""
-Offline stand-in for the Query and RAG services (used when MOCK_SERVICES=true).
-
-It serves the logs and docs of one incident from data/scenarios.json, chosen by
-matching the user's question, and returns them in the same shared schemas the
-real services use. This lets Master be demoed and benchmarked without
-Elasticsearch, Qdrant or the other two services running.
-"""
-
 from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -34,16 +25,15 @@ def _words(text: str) -> set[str]:
 
 
 class FixtureBackend:
-    """Answers log and knowledge requests from the scenario file."""
 
     def __init__(self, path: Path = SCENARIOS_PATH) -> None:
         data = json.loads(path.read_text())
         self.date: str = data["date"]
         self.docs: dict[str, dict[str, str]] = data["docs"]
         self.scenarios: list[dict[str, Any]] = data["scenarios"]
+        self.last: dict[str, Any] | None = None
 
     def find(self, question: str) -> dict[str, Any]:
-        """Return the scenario with this exact question, else the one sharing the most words."""
         for scenario in self.scenarios:
             if scenario["question"] == question:
                 return scenario
@@ -51,8 +41,8 @@ class FixtureBackend:
         return max(self.scenarios, key=lambda s: len(words & _words(s["question"])))
 
     def logs(self, request: LogRetrievalRequest, question: str) -> LogRetrievalResult:
-        """Build a LogRetrievalResult from the log lines of the scenario matching ``question``."""
         scenario = self.find(question)
+        self.last = scenario
         hits = [
             LogHit(
                 timestamp=datetime.fromisoformat(f"{self.date}T{time}+00:00"),
@@ -69,10 +59,6 @@ class FixtureBackend:
         )
 
     def knowledge(self, request: KnowledgeRequest) -> KnowledgeResult:
-        """
-        Build a KnowledgeResult. A benchmark question gets its scenario's documents;
-        any other question gets the two documents sharing the most words with it.
-        """
         question = request.semantic_query
         exact = [s for s in self.scenarios if s["question"] == question]
         if exact:
@@ -94,3 +80,18 @@ class FixtureBackend:
             total_tokens_after_compression=sum(len(c.content) // 4 for c in chunks),
             conflict_detected=False, error=None,
         )
+
+    def timeline(self) -> dict[str, Any]:
+        if self.last is None:
+            return {"times": [], "series": {}, "demo": True}
+        stamps = [datetime.fromisoformat(f"{self.date}T{row[0]}+00:00").replace(second=0) for row in self.last["logs"]]
+        start, end = min(stamps), max(stamps)
+        minutes = int((end - start).total_seconds() // 60) + 1
+        times = [(start + timedelta(minutes=i)).isoformat() for i in range(minutes)]
+        series: dict[str, dict[str, list[int]]] = {}
+        for (_, service, level, _), at in zip(self.last["logs"], stamps):
+            i = int((at - start).total_seconds() // 60)
+            entry = series.setdefault(service, {"total": [0] * minutes})
+            entry["total"][i] += 1
+            entry.setdefault(level, [0] * minutes)[i] += 1
+        return {"times": times, "series": series, "demo": True}

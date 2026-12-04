@@ -13,16 +13,29 @@ def query() -> UserQuery:
     return UserQuery(query_id="q1", raw_text="test", session_id="s1", timestamp_utc=datetime.now(timezone.utc))
 
 
-def test_both_routes_give_three_tasks(query, topology):
+def test_both_routes_give_four_tasks(query, topology):
     graph = DAGPlanner().plan(query, IntentResult(logs_needed=True, docs_needed=True), topology)
-    assert [n.action_type for n in graph.nodes] == ["FETCH_LOGS", "FETCH_DOCS", "SYNTHESIZE"]
-    assert graph.nodes[-1].dependencies == ["fetch_logs", "fetch_docs"]
+    assert [n.action_type for n in graph.nodes] == ["FETCH_LOGS", "DETECT_ANOMALIES", "FETCH_DOCS", "SYNTHESIZE"]
+    assert graph.nodes[1].dependencies == ["fetch_logs"]
+    assert graph.nodes[-1].dependencies == ["fetch_logs", "detect_anomalies", "fetch_docs"]
 
 
-def test_logs_only_gives_two_tasks(query, topology):
-    graph = DAGPlanner().plan(query, IntentResult(logs_needed=True, docs_needed=False), topology)
+def test_logs_only_without_anomalies(query, topology):
+    graph = DAGPlanner(anomalies=False).plan(query, IntentResult(logs_needed=True, docs_needed=False), topology)
     assert [n.action_type for n in graph.nodes] == ["FETCH_LOGS", "SYNTHESIZE"]
     assert graph.nodes[-1].dependencies == ["fetch_logs"]
+
+
+def test_count_question_skips_anomaly_detection(query, topology):
+    intent = IntentResult(logs_needed=True, docs_needed=False, is_quantitative=True)
+    assert "DETECT_ANOMALIES" not in [n.action_type for n in DAGPlanner().plan(query, intent, topology).nodes]
+
+
+def test_time_window_from_question_reaches_log_task(query, topology):
+    intent = IntentResult(logs_needed=True, docs_needed=False, time_from="now-2h")
+    assert DAGPlanner().plan(query, intent, topology).nodes[0].payload["time_from"] == "now-2h"
+    plain = IntentResult(logs_needed=True, docs_needed=False)
+    assert DAGPlanner(default_window="now-30m").plan(query, plain, topology).nodes[0].payload["time_from"] == "now-30m"
 
 
 def test_index_hints_include_called_services(query, topology):

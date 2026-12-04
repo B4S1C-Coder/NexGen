@@ -1,13 +1,3 @@
-"""FastAPI application entry-point for the NL-to-KQL Pipeline service.
-
-Exposes:
-- POST /retrieve  — translate NL to KQL and fetch log rows
-- GET  /health    — liveness probe
-- GET  /schema-cache/status — index-schema cache freshness
-- GET  /metrics   — Prometheus metrics
-
-"""
-
 from __future__ import annotations
 
 import logging
@@ -47,10 +37,6 @@ from .pii import PIIMasker
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
-
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -69,10 +55,6 @@ class Settings(BaseSettings):
 settings = Settings()
 
 
-# ---------------------------------------------------------------------------
-# Prometheus metrics
-# ---------------------------------------------------------------------------
-
 QUERY_LATENCY = Histogram(
     "nexgen_query_latency_seconds",
     "End-to-end latency of the /retrieve pipeline in seconds",
@@ -90,10 +72,6 @@ SCHEMA_CACHE_AGE = Gauge(
 )
 
 
-# ---------------------------------------------------------------------------
-# Component instances (module-level singletons)
-# ---------------------------------------------------------------------------
-
 schema_linker = SchemaLinker()
 few_shot_selector = FewShotSelector()
 generator = KQLGenerator()
@@ -103,13 +81,8 @@ executor = ElasticsearchExecutor()
 pii_masker = PIIMasker()
 
 
-# ---------------------------------------------------------------------------
-# Lifespan — startup and shutdown all components
-# ---------------------------------------------------------------------------
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Start all pipeline components on app startup, shut down on exit."""
     logger.info("Starting NL-to-KQL pipeline components...")
     await schema_linker.startup()
     await few_shot_selector.startup()
@@ -127,10 +100,6 @@ async def lifespan(app: FastAPI):
     logger.info("All pipeline components shut down.")
 
 
-# ---------------------------------------------------------------------------
-# Application
-# ---------------------------------------------------------------------------
-
 app = FastAPI(
     title="NexGen NL-to-KQL Pipeline",
     description="Translates natural language to KQL and retrieves logs.",
@@ -139,58 +108,37 @@ app = FastAPI(
 )
 
 
-# ---------------------------------------------------------------------------
-# POST /retrieve — full pipeline
-# ---------------------------------------------------------------------------
-
 @app.post("/retrieve", response_model=LogRetrievalResult)
 async def retrieve(request: LogRetrievalRequest) -> LogRetrievalResult:
-    """Accept a LogRetrievalRequest, run the full NL-to-KQL pipeline.
-
-    Pipeline stages:
-        1. SchemaLinker.link()           → SchemaContext
-        2. FewShotSelector.select()      → list[FewShotExample]
-        3. RepairAgent.repair()          → validated KQL string
-        4. ElasticsearchExecutor.execute()→ ExecutorResult
-        5. PIIMasker.mask()              → cleaned hits
-        6. Assemble LogRetrievalResult
-
-    Records pipeline latency (always) and refinement attempts.
-    """
     start = time.perf_counter()
     refinement_attempts = 0
 
     try:
-        # Stage 1 — Schema linking
         schema_ctx = await schema_linker.link(
             natural_language=request.natural_language,
             index_hints=request.index_hints,
             schema_context_from_request=request.schema_context.model_dump(),
         )
 
-        # Stage 2 — Few-shot example retrieval
         examples = await few_shot_selector.select(request.natural_language)
 
-        # Stage 3 — KQL generation with validation and repair
         kql, attempts = await repair_agent.repair_with_count(
             natural_language=request.natural_language,
             schema_ctx=schema_ctx,
             examples=examples,
         )
-        refinement_attempts = attempts - 1  # repairs after the first try
+        refinement_attempts = attempts - 1
 
-        # Stage 4 — Execute against Elasticsearch
         max_results = request.max_results or settings.default_max_results
         exec_result = await executor.execute(
             kql=kql,
             schema_ctx=schema_ctx,
             max_results=max_results,
+            time_range=(request.time_range.from_, request.time_range.to),
         )
 
-        # Stage 5 — Mask PII in raw hits
         clean_hits = pii_masker.mask(exec_result.hits)
 
-        # Stage 6 — Assemble result
         status = "success"
         if exec_result.timed_out or exec_result.shards_failed > 0:
             status = "partial"
@@ -275,17 +223,8 @@ async def retrieve(request: LogRetrievalRequest) -> LogRetrievalResult:
         QUERY_LATENCY.observe(time.perf_counter() - start)
 
 
-# ---------------------------------------------------------------------------
-# GET /metrics
-# ---------------------------------------------------------------------------
-
 @app.get("/metrics")
 async def metrics() -> Response:
-    """Prometheus scrape endpoint.
-
-    Updates the schema-cache-age gauge from the SchemaLinker's
-    cache_status(), then returns all metrics in Prometheus text format.
-    """
     status = schema_linker.cache_status()
     last_refreshed = status.get("last_refreshed")
     if last_refreshed is not None:
@@ -296,22 +235,12 @@ async def metrics() -> Response:
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-# ---------------------------------------------------------------------------
-# GET /health
-# ---------------------------------------------------------------------------
-
 @app.get("/health")
 async def health() -> dict[str, str]:
-    """Liveness probe endpoint."""
     return {"status": "ok", "service": "query"}
 
 
-# ---------------------------------------------------------------------------
-# GET /schema-cache/status
-# ---------------------------------------------------------------------------
-
 @app.get("/schema-cache/status")
 async def schema_cache_status() -> dict[str, object]:
-    """Report the freshness of the Elasticsearch index-schema cache."""
     status = schema_linker.cache_status()
     return status

@@ -1,5 +1,3 @@
-"""Small factories shared by the Master tests."""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -14,7 +12,6 @@ from src.topology import Topology
 
 @pytest.fixture
 def topology() -> Topology:
-    """gateway -> payments -> db-primary; notifications is unrelated."""
     return Topology({
         "gateway": {"dependencies": ["payments"]},
         "payments": {"dependencies": ["db-primary"]},
@@ -24,7 +21,6 @@ def topology() -> Topology:
 
 @pytest.fixture
 def hit() -> Callable[..., LogHit]:
-    """hit("09:57:01", "payments", "ERROR", "message") -> LogHit."""
     def make(time: str, service: str, level: str, message: str) -> LogHit:
         h, m, s = (int(x) for x in time.split(":"))
         return LogHit(
@@ -36,7 +32,6 @@ def hit() -> Callable[..., LogHit]:
 
 @pytest.fixture
 def chunk() -> Callable[[str], KnowledgeChunk]:
-    """chunk("text") -> KnowledgeChunk."""
     def make(content: str) -> KnowledgeChunk:
         return KnowledgeChunk(
             chunk_id="c1", source_type="runbook", source_uri="confluence://runbooks/x",
@@ -48,7 +43,6 @@ def chunk() -> Callable[[str], KnowledgeChunk]:
 
 @pytest.fixture
 def context(hit: Callable[..., LogHit], chunk: Callable[[str], KnowledgeChunk]) -> RCASynthesisInput:
-    """A db-primary outage seen from payments, plus unrelated earlier notifications noise."""
     return RCASynthesisInput(
         query_id="q1",
         original_query="Why is payments failing?",

@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "query"
+version = "0.1.0"
+description = "NL-to-KQL Pipeline service for NexGen"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.111",
+    "uvicorn[standard]>=0.29",
+    "httpx>=0.27",
+    "elasticsearch[async]>=8.13,<9",  # must match the 8.x server in docker-compose.yml
+    "pydantic-settings>=2.2",
+    "structlog>=24.1",
+    "openai>=1.0",
+    "prometheus-client>=0.20",
+    "nexgen-shared",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.4",
+    "mypy>=1.10",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 88
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+[tool.uv.sources]
+# Resolve shared contract package from the mono-repo, not PyPI.
+nexgen-shared = { path = "../nexgen_shared" }

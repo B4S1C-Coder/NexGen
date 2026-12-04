@@ -11,33 +11,18 @@ from .base import BaseConnector, RawDocument, SourceType, ensure_utc
 
 
 class LocalFileConnector(BaseConnector):
-    """Load local Markdown, text, and PDF documents from the docs directory."""
 
     SUPPORTED_EXTENSIONS = {".md", ".txt", ".pdf"}
 
     def __init__(self, docs_path: str | Path = "data/docs") -> None:
-        """Create a local connector rooted at ``docs_path``.
-
-        Parameters:
-            docs_path: Directory containing local fallback documents.
-        """
 
         self.docs_path = Path(docs_path)
 
     def source_type(self) -> SourceType:
-        """Return the source type used for local fallback documents."""
 
         return "runbook"
 
     async def fetch(self, since: datetime | None) -> list[RawDocument]:
-        """Read supported files under the docs directory into ``RawDocument`` items.
-
-        Parameters:
-            since: Optional lower bound; files updated on or before it are skipped.
-
-        Returns:
-            A sorted list of normalized local documents.
-        """
 
         if not self.docs_path.exists():
             return []
@@ -57,7 +42,6 @@ class LocalFileConnector(BaseConnector):
         return documents
 
     def _build_document(self, path: Path) -> RawDocument:
-        """Construct a ``RawDocument`` from a single local file path."""
 
         stat = path.stat()
         default_created = datetime.fromtimestamp(stat.st_ctime, tz=UTC)
@@ -94,14 +78,12 @@ class LocalFileConnector(BaseConnector):
         )
 
     def _extract_pdf_text(self, path: Path) -> str:
-        """Extract PDF text content, ignoring blank pages."""
 
         reader = PdfReader(str(path))
         texts = [(page.extract_text() or "").strip() for page in reader.pages]
         return "\n".join(text for text in texts if text).strip()
 
     def _parse_datetime(self, raw_value: object, default: datetime) -> datetime:
-        """Parse metadata timestamps and normalize them to UTC."""
 
         if raw_value is None:
             return default

@@ -7,7 +7,6 @@ from src.settings import Settings
 
 
 def main() -> None:
-    """Create the RAG dense and sparse collections from environment settings."""
 
     settings = Settings()
     client = QdrantClient(url=settings.qdrant_url)

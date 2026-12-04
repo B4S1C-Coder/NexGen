@@ -17,7 +17,6 @@ from .qdrant_setup import DENSE_VECTOR_SIZE, SPARSE_VECTOR_NAME, ensure_qdrant_c
 
 
 class IngestRequest(BaseModel):
-    """Request body for the RAG ingestion endpoint."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -26,7 +25,6 @@ class IngestRequest(BaseModel):
 
 
 class IngestResponse(BaseModel):
-    """Summary of one ingestion run."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -37,39 +35,23 @@ class IngestResponse(BaseModel):
 
 
 class Embedder(Protocol):
-    """Protocol implemented by embedding backends used during ingestion."""
 
     async def embed_texts(self, texts: list[str]) -> list[list[float]]:
-        """Return one dense vector per input text."""
+        pass
 
 
 class UnsupportedSourceError(ValueError):
-    """Raised when an ingest request references an unknown connector."""
+    pass
 
 
 class OllamaEmbedder:
-    """Embed text using an Ollama-compatible embeddings endpoint."""
 
     def __init__(self, base_url: str, model: str) -> None:
-        """Create an embedder for the configured model endpoint.
-
-        Parameters:
-            base_url: Base URL of the embeddings service.
-            model: Embedding model identifier.
-        """
 
         self._base_url = base_url.rstrip("/")
         self._model = model
 
     async def embed_texts(self, texts: list[str]) -> list[list[float]]:
-        """Embed all texts sequentially using the configured HTTP endpoint.
-
-        Parameters:
-            texts: Input strings to embed.
-
-        Returns:
-            Dense vectors aligned with ``texts``.
-        """
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             vectors: list[list[float]] = []
@@ -89,19 +71,10 @@ class OllamaEmbedder:
 
 @dataclass(slots=True)
 class SparseEncoder:
-    """Generate simple sparse term vectors for BM25-style retrieval."""
 
     token_pattern: re.Pattern[str] = re.compile(r"[A-Za-z0-9_./:-]+")
 
     def encode(self, text: str) -> models.SparseVector:
-        """Convert text into a deterministic sparse vector.
-
-        Parameters:
-            text: Input text to tokenize.
-
-        Returns:
-            A Qdrant sparse vector keyed by hashed token indices.
-        """
 
         weights: dict[int, float] = {}
         tokens = [token.lower() for token in self.token_pattern.findall(text)]
@@ -123,7 +96,6 @@ class SparseEncoder:
 
 
 class IngestService:
-    """Coordinate connector fetching, preprocessing, embedding, and Qdrant upserts."""
 
     def __init__(
         self,
@@ -135,16 +107,6 @@ class IngestService:
         dense_collection: str,
         sparse_collection: str,
     ) -> None:
-        """Create an ingestion coordinator for the configured connectors.
-
-        Parameters:
-            qdrant_client: Qdrant client used for storage.
-            connectors: Connector registry keyed by request source type.
-            preprocessor: Preprocessor used to chunk and annotate documents.
-            embedder: Dense embedding backend.
-            dense_collection: Qdrant collection name for dense vectors.
-            sparse_collection: Qdrant collection name for sparse vectors.
-        """
 
         self._qdrant_client = qdrant_client
         self._connectors = connectors
@@ -156,17 +118,6 @@ class IngestService:
         self._last_indexed_at: dict[str, datetime] = {}
 
     async def ingest(self, request: IngestRequest) -> IngestResponse:
-        """Run one ingestion cycle for the requested source type.
-
-        Parameters:
-            request: Ingestion request describing the target connector.
-
-        Returns:
-            A summary containing indexed document and chunk counts.
-
-        Raises:
-            UnsupportedSourceError: If no connector exists for the requested source type.
-        """
 
         connector = self._connectors.get(request.source_type)
         if connector is None:
@@ -249,13 +200,11 @@ class IngestService:
         )
 
     def _point_id(self, chunk_id: str) -> str:
-        """Convert a stable chunk identifier into a deterministic UUID string."""
 
         return str(uuid5(NAMESPACE_URL, chunk_id))
 
 
 def deterministic_test_vector(text: str, size: int = DENSE_VECTOR_SIZE) -> list[float]:
-    """Build a deterministic dense vector for tests from arbitrary text."""
 
     digest = hashlib.sha256(text.encode("utf-8")).digest()
     values: list[float] = []

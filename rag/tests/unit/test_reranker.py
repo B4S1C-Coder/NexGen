@@ -8,9 +8,7 @@ from src.settings import Settings
 
 @patch("src.reranker.CrossEncoder")
 def test_rerank(mock_cross_encoder_class):
-    # Setup mock
     mock_model = MagicMock()
-    # Let's say chunk 2 is highly relevant (score=10.0), chunk 1 is low (score=-2.0)
     mock_model.predict.return_value = [-2.0, 10.0]
     mock_cross_encoder_class.return_value = mock_model
 
@@ -31,14 +29,12 @@ def test_rerank(mock_cross_encoder_class):
 
     assert len(reranked) == 2
     
-    # Highest cross_encoder_score should be first
     assert reranked[0].chunk_id == "c2"
     assert reranked[0].cross_encoder_score == 10.0
     
     assert reranked[1].chunk_id == "c1"
     assert reranked[1].cross_encoder_score == -2.0
 
-    # Ensure predict was called with correct pairs
     mock_model.predict.assert_called_once()
     pairs = mock_model.predict.call_args[0][0]
     assert pairs == [

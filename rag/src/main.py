@@ -16,7 +16,9 @@ from nexgen_shared.schemas import KnowledgeChunk, KnowledgeRequest, KnowledgeRes
 from .authority import AuthorityScorer
 from .compactor import LLMLingua2Compactor
 from .conflict import ConflictDetector
+from .connectors.jira import JiraConnector
 from .connectors.local_file import LocalFileConnector
+from .connectors.slack import SlackConnector
 from .debate import MultiAgentDebate
 from .dense import DenseRetriever
 from .fusion import WRRFFusion
@@ -36,7 +38,6 @@ from .sparse import SparseRetriever
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Configure the RAG service application state for startup and shutdown."""
 
     settings = Settings()
     app.state.settings = settings
@@ -45,10 +46,9 @@ async def lifespan(app: FastAPI):
     app.state.log = get_logger(service="rag", query_id=None)
     app.state.log.info("startup", rag_port=settings.rag_port)
 
-    # Synchronous client for ingest
     app.state.ingest_service = IngestService(
         qdrant_client=QdrantClient(url=settings.qdrant_url),
-        connectors={"local_file": LocalFileConnector(settings.docs_path)},
+        connectors=_connectors(settings),
         preprocessor=Preprocessor(),
         embedder=OllamaEmbedder(
             base_url=settings.llamacpp_embed_server_url,
@@ -58,7 +58,6 @@ async def lifespan(app: FastAPI):
         sparse_collection=settings.sparse_collection,
     )
 
-    # Asynchronous client and components for retrieval
     async_qdrant_client = AsyncQdrantClient(url=settings.qdrant_url)
     httpx_client = httpx.AsyncClient()
     app.state.async_qdrant_client = async_qdrant_client
@@ -69,7 +68,6 @@ async def lifespan(app: FastAPI):
     app.state.reranker = CrossEncoderReranker(settings)
     app.state.authority_scorer = AuthorityScorer()
 
-    # Phase 3 components: conflict detection + compaction
     app.state.conflict_detector = ConflictDetector(settings)
     app.state.debate = MultiAgentDebate(settings)
     app.state.compactor = LLMLingua2Compactor(
@@ -77,12 +75,26 @@ async def lifespan(app: FastAPI):
     )
     app.state.id_preservation = TechnicalIDPreservationLayer()
 
+    task = asyncio.create_task(_auto_ingest(app)) if settings.auto_ingest else None
     try:
         yield
     finally:
+        if task:
+            task.cancel()
         await httpx_client.aclose()
         await async_qdrant_client.close()
         app.state.log.info("shutdown")
+
+
+async def _auto_ingest(app: FastAPI) -> None:
+    for attempt in range(60):
+        try:
+            result = await app.state.ingest_service.ingest(IngestRequest(source_type="local_file", full_reindex=True))
+            app.state.log.info("auto_ingest", documents=result.documents_indexed, chunks=result.chunks_indexed)
+            return
+        except Exception as exc:
+            app.state.log.info("auto_ingest_waiting", attempt=attempt, error=str(exc)[:120])
+            await asyncio.sleep(10)
 
 
 app = FastAPI(title="nexgen-rag", lifespan=lifespan)
@@ -90,14 +102,12 @@ app = FastAPI(title="nexgen-rag", lifespan=lifespan)
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
-    """Return a basic liveness response for the RAG service."""
 
     return {"status": "ok", "service": "rag"}
 
 
 @app.post("/ingest", response_model=IngestResponse)
 async def ingest(request: IngestRequest) -> IngestResponse:
-    """Fetch source documents, preprocess them, and upsert them into Qdrant."""
 
     try:
         return await app.state.ingest_service.ingest(request)
@@ -107,124 +117,97 @@ async def ingest(request: IngestRequest) -> IngestResponse:
 
 @app.post("/knowledge", response_model=KnowledgeResult)
 async def knowledge(request: KnowledgeRequest) -> KnowledgeResult:
-    """Return knowledge payload from the full RAG retrieval pipeline.
-
-    The pipeline now includes conflict detection, multi-agent debate
-    resolution, LLMLingua-2 context compaction, and technical-ID
-    preservation — all wired after the authority scoring step.
-    """
-
-    dense_retriever: DenseRetriever = app.state.dense_retriever
-    sparse_retriever: SparseRetriever = app.state.sparse_retriever
-    fusion: WRRFFusion = app.state.fusion
-    reranker: CrossEncoderReranker = app.state.reranker
-    scorer: AuthorityScorer = app.state.authority_scorer
-    conflict_detector: ConflictDetector = app.state.conflict_detector
-    debate: MultiAgentDebate = app.state.debate
-    compactor: LLMLingua2Compactor = app.state.compactor
-    id_preservation: TechnicalIDPreservationLayer = app.state.id_preservation
-    log = app.state.log
-
-    # 1. Parallel retrieval
-    dense_chunks, sparse_chunks = await asyncio.gather(
-        dense_retriever.retrieve(request),
-        sparse_retriever.retrieve(request)
-    )
-
-    # 2. WRRF Fusion
-    w_dense, w_sparse = fusion.classify_query(request.semantic_query)
-    fused_chunks = fusion.fuse(dense_chunks, sparse_chunks, w_dense, w_sparse)
-
-    # 3. Cross-Encoder Reranking (limit candidates for performance)
-    candidate_chunks = fused_chunks[: request.max_chunks * 2]
-    reranked_chunks = reranker.rerank(request.semantic_query, candidate_chunks)
-
-    # 4. Authority Scoring
-    scored_chunks = scorer.score(reranked_chunks)
-
-    # 5. Final Top-K Slice
-    top_chunks = scored_chunks[: request.max_chunks]
-
-    # 6. Conflict Detection
-    conflict_detected = False
-    conflict_pairs = conflict_detector.detect_conflicts(top_chunks)
-
-    if conflict_pairs:
-        conflict_detected = True
-        log.info(
-            "conflicts_detected",
-            count=len(conflict_pairs),
-            query_id=request.query_id,
+    try:
+        return await _knowledge(request)
+    except Exception as exc:
+        app.state.log.exception("knowledge_failed", query_id=request.query_id)
+        return KnowledgeResult(
+            query_id=request.query_id, status="failure", chunks=[],
+            total_tokens_after_compression=0, conflict_detected=False, error=f"E004: {exc}",
         )
 
-        # 7. Multi-Agent Debate — resolve each conflict
-        for pair in conflict_pairs:
-            try:
-                winner_chunk = await debate.resolve(pair)
-                # Replace the losing chunk with the winner/merged chunk
-                top_chunks = _replace_conflict_loser(
-                    top_chunks, pair, winner_chunk
-                )
-            except Exception as exc:
-                log.warning(
-                    "debate_failed",
-                    error=str(exc),
-                    chunk_i=pair.chunk_i.chunk_id,
-                    chunk_j=pair.chunk_j.chunk_id,
-                )
-                # On E007 or other failure, keep the higher-scoring chunk
-                if pair.chunk_i.score >= pair.chunk_j.score:
-                    top_chunks = [
-                        c for c in top_chunks
-                        if c.chunk_id != pair.chunk_j.chunk_id
-                    ]
-                else:
-                    top_chunks = [
-                        c for c in top_chunks
-                        if c.chunk_id != pair.chunk_i.chunk_id
-                    ]
 
-    # 8-9. LLMLingua-2 compaction + technical ID preservation, one chunk at a time.
-    # Compressing each chunk separately (budget split evenly) keeps every chunk's own
-    # source_uri, so the Master can cite the right document.
+async def _knowledge(request: KnowledgeRequest) -> KnowledgeResult:
+    state = app.state
+    log = state.log
+
+    dense_chunks, sparse_chunks = await asyncio.gather(
+        state.dense_retriever.retrieve(request),
+        state.sparse_retriever.retrieve(request),
+        return_exceptions=True,
+    )
+    if isinstance(dense_chunks, Exception) and isinstance(sparse_chunks, Exception):
+        raise dense_chunks
+    degraded = []
+    if isinstance(dense_chunks, Exception):
+        log.warning("dense_failed", error=str(dense_chunks))
+        degraded.append("dense retrieval unavailable")
+        dense_chunks = []
+    if isinstance(sparse_chunks, Exception):
+        log.warning("sparse_failed", error=str(sparse_chunks))
+        degraded.append("sparse retrieval unavailable")
+        sparse_chunks = []
+
+    w_dense, w_sparse = state.fusion.classify_query(request.semantic_query)
+    fused = state.fusion.fuse(dense_chunks, sparse_chunks, w_dense, w_sparse)
+    candidates = fused[: request.max_chunks * 2]
+    reranked = await asyncio.to_thread(state.reranker.rerank, request.semantic_query, candidates)
+    top_chunks = state.authority_scorer.score(reranked)[: request.max_chunks]
+
+    conflict_pairs = await asyncio.to_thread(state.conflict_detector.detect_conflicts, top_chunks)
+    unresolved = []
+    for pair in conflict_pairs:
+        try:
+            winner = await state.debate.resolve(pair)
+            top_chunks = _replace_conflict_loser(top_chunks, pair, winner)
+        except Exception as exc:
+            log.warning("debate_failed", error=str(exc), chunk_i=pair.chunk_i.chunk_id, chunk_j=pair.chunk_j.chunk_id)
+            unresolved.append(f"{pair.chunk_i.chunk_id} vs {pair.chunk_j.chunk_id}")
+            loser = pair.chunk_j if pair.chunk_i.score >= pair.chunk_j.score else pair.chunk_i
+            top_chunks = [c for c in top_chunks if c.chunk_id != loser.chunk_id]
+
     retrieved_at = datetime.now(timezone.utc)
     per_chunk_budget = max(1, request.compression_budget_tokens // max(1, len(top_chunks)))
-    knowledge_chunks: list[KnowledgeChunk] = []
-    for chunk in top_chunks:
-        compressed_text = compactor.compress([chunk.content], budget_tokens=per_chunk_budget)
-        preservation_result = id_preservation.verify_and_reinject([chunk.content], compressed_text)
-        if preservation_result.total_reinjections > 0:
-            log.info(
-                "ids_reinjected",
-                count=preservation_result.total_reinjections,
-                tags=preservation_result.reinjected_tags,
-                query_id=request.query_id,
-            )
-        if preservation_result.text.strip():
-            knowledge_chunks.append(_to_knowledge_chunk(chunk, preservation_result.text, retrieved_at))
-    total_tokens = sum(len(c.content.split()) for c in knowledge_chunks)
+
+    def compress_all() -> list[KnowledgeChunk]:
+        out = []
+        for chunk in top_chunks:
+            compressed = state.compactor.compress([chunk.content], budget_tokens=per_chunk_budget)
+            kept = state.id_preservation.verify_and_reinject([chunk.content], compressed)
+            if kept.text.strip():
+                out.append(_to_knowledge_chunk(chunk, kept.text, retrieved_at))
+        return out
+
+    knowledge_chunks = await asyncio.to_thread(compress_all)
+    error = None
+    if unresolved:
+        error = f"E007: conflict unresolved ({'; '.join(unresolved)}), kept the higher-ranked chunk"
+    elif degraded:
+        error = "; ".join(degraded)
 
     return KnowledgeResult(
         query_id=request.query_id,
-        status="success",
+        status="partial" if error else "success",
         chunks=knowledge_chunks,
-        total_tokens_after_compression=total_tokens,
-        conflict_detected=conflict_detected,
-        error=None,
+        total_tokens_after_compression=sum(len(c.content.split()) for c in knowledge_chunks),
+        conflict_detected=bool(conflict_pairs),
+        error=error,
     )
 
 
+def _connectors(settings: Settings) -> dict:
+    def configured(value: str | None) -> bool:
+        return bool(value) and "changeme" not in value
+
+    connectors = {"local_file": LocalFileConnector(settings.docs_path)}
+    if configured(settings.jira_base_url) and configured(settings.jira_api_token):
+        connectors["jira"] = JiraConnector(settings.jira_base_url, settings.jira_api_token)
+    if configured(settings.slack_bot_token):
+        connectors["slack"] = SlackConnector(settings.slack_bot_token)
+    return connectors
+
+
 def _to_knowledge_chunk(chunk: RankedChunk, text: str, retrieved_at: datetime) -> KnowledgeChunk:
-    """Turn one ranked, compressed chunk into the shared KnowledgeChunk schema.
-
-    Parameters:
-        chunk: The ranked chunk whose metadata (source, tier, recency) is kept.
-        text: The chunk's text after compression and ID preservation.
-        retrieved_at: Timestamp to attach to the response chunk.
-
-    Returns:
-        A KnowledgeChunk citing the chunk's own source.
-    """
     return KnowledgeChunk(
         chunk_id=chunk.chunk_id,
         source_type=chunk.metadata.source_type,
@@ -241,31 +224,14 @@ def _replace_conflict_loser(
     pair: "ConflictPair",  # noqa: F821 — forward ref to avoid circular import
     winner: RankedChunk,
 ) -> list[RankedChunk]:
-    """Replace the losing chunk(s) in a conflict with the winner/merged chunk.
-
-    If the winner is one of the original chunks, the other is simply removed.
-    If the winner is a merged chunk (new chunk_id ending with '-merged'),
-    both originals are replaced with the merged version.
-
-    Parameters:
-        chunks: Current list of top-k chunks.
-        pair: The ConflictPair that was resolved.
-        winner: The winning or merged RankedChunk.
-
-    Returns:
-        Updated chunk list with the conflict resolved.
-    """
     loser_ids = {pair.chunk_i.chunk_id, pair.chunk_j.chunk_id}
 
     if winner.chunk_id.endswith("-merged"):
-        # Replace both with the merged chunk
         result = [c for c in chunks if c.chunk_id not in loser_ids]
         result.append(winner)
     elif winner.chunk_id == pair.chunk_i.chunk_id:
-        # Remove chunk_j (loser)
         result = [c for c in chunks if c.chunk_id != pair.chunk_j.chunk_id]
     else:
-        # Remove chunk_i (loser)
         result = [c for c in chunks if c.chunk_id != pair.chunk_i.chunk_id]
 
     return result

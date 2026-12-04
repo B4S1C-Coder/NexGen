@@ -1,12 +1,3 @@
-"""Schema Linker — Stage 1 of the NL-to-KQL pipeline.
-
-Fetches Elasticsearch index mappings, caches them in memory, and
-resolves which indices and fields are relevant for an incoming query.
-
-Index selection is deliberately simple: use the index hints sent by the
-Master (e.g. "payments-*"), and if none match, search every index.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,12 +16,7 @@ from nexgen_shared.errors import E001SchemaLinkingFailure, E003ElasticsearchTime
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Settings — reads from query/.env automatically
-# ---------------------------------------------------------------------------
-
 class SchemaLinkerSettings(BaseSettings):
-    """Configuration values the Schema Linker reads from the .env file."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -45,27 +31,8 @@ class SchemaLinkerSettings(BaseSettings):
     schema_cache_refresh_interval_seconds: int = 300
 
 
-# ---------------------------------------------------------------------------
-# Data classes — these travel between pipeline stages
-# ---------------------------------------------------------------------------
-
 @dataclass
 class FieldMeta:
-    """Metadata describing one field inside an Elasticsearch index.
-
-    Attributes:
-        name: Full dot-notation field name, e.g. 'http.status_code'.
-        es_type: Elasticsearch type string, e.g. 'keyword', 'integer',
-            'nested', 'date'.
-        sample_values: Up to 5 representative values seen in this field.
-            Currently always empty.
-        is_nested: True when this field has ES type 'nested'. Nested
-            fields require a special query wrapper in KQL — the generator
-            must know about this to avoid producing invalid queries.
-        nested_path: The nearest ancestor field that is 'nested', e.g.
-            for field 'http.headers.name', nested_path might be 'http'.
-            None if the field has no nested ancestor.
-    """
 
     name: str
     es_type: str
@@ -76,17 +43,6 @@ class FieldMeta:
 
 @dataclass
 class SchemaContext:
-    """Resolved schema snapshot passed to every downstream pipeline stage.
-
-    The KQL Generator reads selected_indices and relevant_fields to build
-    its prompt. The Executor uses selected_indices to know where to search.
-
-    Attributes:
-        selected_indices: Actual ES index names chosen for this query.
-        relevant_fields: All FieldMeta objects from those indices.
-        time_field: Primary timestamp field. Almost always '@timestamp'.
-        max_result_size: Upper bound on hits; from LogRetrievalRequest.
-    """
 
     selected_indices: list[str]
     relevant_fields: list[FieldMeta]
@@ -94,44 +50,17 @@ class SchemaContext:
     max_result_size: int = 500
 
 
-# ---------------------------------------------------------------------------
-# SchemaLinker — the main class
-# ---------------------------------------------------------------------------
-
 class SchemaLinker:
-    """Fetches, caches, and serves Elasticsearch index schema information.
-
-    Lifecycle:
-        1. Call await startup() once during FastAPI app startup.
-        2. Call await link(...) for every incoming LogRetrievalRequest.
-        3. Call await shutdown() during FastAPI app shutdown.
-
-    The cache is a dict mapping index name → list of FieldMeta.
-    A background asyncio task refreshes it every N seconds so the
-    service always reflects the latest ES index structure.
-    """
 
     def __init__(self) -> None:
-        """Initialise with an empty cache. Call startup() before using."""
         self._settings = SchemaLinkerSettings()
         self._client: AsyncElasticsearch | None = None
         self._cache: dict[str, list[FieldMeta]] = {}
         self._last_refreshed: datetime | None = None
         self._refresh_task: asyncio.Task[None] | None = None
 
-    # ------------------------------------------------------------------
-    # Lifecycle methods
-    # ------------------------------------------------------------------
 
     async def startup(self) -> None:
-        """Connect to Elasticsearch and load the initial schema cache.
-
-        Creates the async ES client, performs the first cache load,
-        then starts a background task for periodic refresh.
-
-        Raises:
-            E003ElasticsearchTimeout: If the initial ES connection fails.
-        """
         self._client = AsyncElasticsearch(
             self._settings.elasticsearch_url,
             basic_auth=(
@@ -140,41 +69,28 @@ class SchemaLinker:
             ),
             request_timeout=self._settings.es_request_timeout,
         )
-        await self.refresh_cache()
+        try:
+            await self.refresh_cache()
+        except E003ElasticsearchTimeout as exc:
+            logger.warning("Elasticsearch not reachable yet, will keep retrying: %s", exc)
         self._refresh_task = asyncio.create_task(self._background_refresh())
         logger.info(
             "SchemaLinker started. Indices in cache: %d", len(self._cache)
         )
 
     async def shutdown(self) -> None:
-        """Cancel the background refresh task and close the ES client.
-
-        Call this during FastAPI app shutdown to avoid resource leaks.
-        """
         if self._refresh_task is not None:
             self._refresh_task.cancel()
         if self._client is not None:
             await self._client.close()
         logger.info("SchemaLinker shut down cleanly.")
 
-    # ------------------------------------------------------------------
-    # Cache management
-    # ------------------------------------------------------------------
 
     async def refresh_cache(self) -> None:
-        """Fetch all index mappings from ES and rebuild the in-memory cache.
-
-        Skips indices whose names start with '.' (ES internal indices
-        like .kibana, .security-*).
-
-        Raises:
-            E003ElasticsearchTimeout: If the ES connection fails.
-        """
         if self._client is None:
             return
 
         try:
-            # GET /_mapping returns a dict: {index_name: {mappings: {...}}}
             response = await self._client.indices.get_mapping(index="*")
         except ESConnectionError as exc:
             raise E003ElasticsearchTimeout(
@@ -184,7 +100,6 @@ class SchemaLinker:
         new_cache: dict[str, list[FieldMeta]] = {}
 
         for index_name, mapping_data in response.items():
-            # Skip Elasticsearch's own internal system indices
             if index_name.startswith("."):
                 continue
 
@@ -202,14 +117,9 @@ class SchemaLinker:
         )
 
     async def _background_refresh(self) -> None:
-        """Periodically refresh the schema cache while the service runs.
-
-        Errors are caught and logged — they do NOT crash the service.
-        The previous cache remains valid until the next successful refresh.
-        """
         interval = self._settings.schema_cache_refresh_interval_seconds
         while True:
-            await asyncio.sleep(interval)
+            await asyncio.sleep(interval if self._cache else min(interval, 10))
             try:
                 await self.refresh_cache()
             except Exception as exc:  # noqa: BLE001
@@ -221,31 +131,15 @@ class SchemaLinker:
         parent_path: str = "",
         nested_path: str | None = None,
     ) -> list[FieldMeta]:
-        """Recursively walk ES mapping properties and build FieldMeta list.
-
-        Handles arbitrarily deep nesting. When a field has type 'nested',
-        all its children inherit that nested_path so the KQL Generator
-        knows to wrap them in a nested query clause.
-
-        Args:
-            properties: The 'properties' dict from an ES mapping response.
-            parent_path: Dot-notation prefix accumulated during recursion.
-            nested_path: The nearest 'nested' ancestor's path, if any.
-
-        Returns:
-            Flat list of FieldMeta for every field found in properties.
-        """
         result: list[FieldMeta] = []
 
         for field_name, field_config in properties.items():
-            # Build the full dot-notation name for this field
             full_name = (
                 f"{parent_path}.{field_name}" if parent_path else field_name
             )
             es_type = field_config.get("type", "object")
             is_nested = es_type == "nested"
 
-            # If THIS field is nested, its children should reference it
             current_nested_path = full_name if is_nested else nested_path
 
             result.append(
@@ -258,8 +152,6 @@ class SchemaLinker:
                 )
             )
 
-            # Recurse into sub-properties (object and nested fields both
-            # have a 'properties' key containing their child fields)
             sub_properties = field_config.get("properties", {})
             if sub_properties:
                 result.extend(
@@ -272,9 +164,6 @@ class SchemaLinker:
 
         return result
 
-    # ------------------------------------------------------------------
-    # Public API — called for every incoming request
-    # ------------------------------------------------------------------
 
     async def link(
         self,
@@ -282,44 +171,20 @@ class SchemaLinker:
         index_hints: list[str],
         schema_context_from_request: dict[str, Any],
     ) -> SchemaContext:
-        """Resolve which ES indices and fields are relevant for this query.
+        if self._needs_refresh(index_hints):
+            try:
+                await self.refresh_cache()
+            except E003ElasticsearchTimeout as exc:
+                logger.warning("On-demand schema refresh failed: %s", exc)
 
-        Steps:
-        1. Raise E001 if the cache is empty (ES was never reachable).
-        2. Match index_hints against cached index names using wildcards.
-        3. Fall back to ALL cached indices if no hint matches.
-        4. Collect all FieldMeta from matched indices, deduplicating
-           by field name.
-        5. Merge any known_fields from the request's schema_context
-           that are not already in the cache.
-
-        Args:
-            natural_language: The user's question (unused here; kept so every
-                pipeline stage receives the same request information).
-            index_hints: Patterns like ['payments-*', 'gateway-*']
-                supplied by the Master LLM in LogRetrievalRequest.
-            schema_context_from_request: The schema_context dict from
-                LogRetrievalRequest. May contain known_fields that the
-                Master already knows about.
-
-        Returns:
-            SchemaContext ready to pass to FewShotSelector and
-            KQLGenerator.
-
-        Raises:
-            E001SchemaLinkingFailure: When cache is empty — meaning ES
-                is unreachable or has no user-facing indices at all.
-        """
         if not self._cache:
             raise E001SchemaLinkingFailure(
                 "Schema cache is empty. Elasticsearch may be unreachable "
                 "or contain no user-facing indices."
             )
 
-        # --- Step 1: match hints against real index names ---------------
         matched_indices = self._match_indices(index_hints)
 
-        # --- Step 1b: no hint matched -> search every index --------------
         if not matched_indices:
             logger.warning(
                 "No index hint matched. Falling back to all %d indices.",
@@ -327,7 +192,6 @@ class SchemaLinker:
             )
             matched_indices = list(self._cache.keys())
 
-        # --- Step 2: collect fields, deduplicated by name ---------------
         seen: set[str] = set()
         relevant_fields: list[FieldMeta] = []
 
@@ -337,7 +201,6 @@ class SchemaLinker:
                     seen.add(fm.name)
                     relevant_fields.append(fm)
 
-        # --- Step 3: merge known_fields from the request ----------------
         for kf in schema_context_from_request.get("known_fields", []):
             if kf not in seen:
                 relevant_fields.append(
@@ -352,37 +215,25 @@ class SchemaLinker:
             max_result_size=500,
         )
 
+    def _needs_refresh(self, index_hints: list[str]) -> bool:
+        if self._client is None:
+            return False
+        recent = self._last_refreshed and (datetime.now(timezone.utc) - self._last_refreshed).total_seconds() < 15
+        if recent:
+            return False
+        return not self._cache or (bool(index_hints) and not self._match_indices(index_hints))
+
     def _match_indices(self, index_hints: list[str]) -> list[str]:
-        """Match wildcard index hints against cached index names.
-
-        Uses Python's fnmatch so 'payments-*' matches 'payments-2026.04'.
-
-        Args:
-            index_hints: List of patterns from the Master LLM request.
-
-        Returns:
-            List of actual cached index names that matched at least
-            one hint. Preserves insertion order. No duplicates.
-        """
         matched: list[str] = []
         for cached_index in self._cache:
             for hint in index_hints:
                 if fnmatch.fnmatch(cached_index, hint):
                     matched.append(cached_index)
-                    break   # don't add the same index twice
+                    break
         return matched
 
-    # ------------------------------------------------------------------
-    # Status reporting
-    # ------------------------------------------------------------------
 
     def cache_status(self) -> dict[str, object]:
-        """Return cache metadata for the GET /schema-cache/status endpoint.
-
-        Returns:
-            Dict with keys: last_refreshed (ISO string or None),
-            index_count (int), field_count (int), is_stale (bool).
-        """
         is_stale = True
         if self._last_refreshed is not None:
             age = (

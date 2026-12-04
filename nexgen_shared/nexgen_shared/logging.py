@@ -1,5 +1,3 @@
-"""Structlog setup and service/query-scoped loggers."""
-
 from __future__ import annotations
 
 import logging
@@ -14,16 +12,6 @@ def configure_structlog(
     log_level: str = "INFO",
     json_format: bool = False,
 ) -> None:
-    """
-    Configure global structlog + stdlib logging once (safe to call at startup).
-
-    Parameters
-    ----------
-    log_level:
-        Root log level name, e.g. ``INFO``.
-    json_format:
-        If True, emit one JSON object per line; otherwise use console key-value rendering.
-    """
     level = getattr(logging, log_level.upper(), logging.INFO)
     logging.basicConfig(format="%(message)s", stream=sys.stdout, level=level)
 
@@ -60,14 +48,4 @@ def configure_structlog(
 
 
 def get_logger(*, service: str, query_id: str | None = None) -> structlog.stdlib.BoundLogger:
-    """
-    Return a structlog bound logger with ``service`` and ``query_id`` on every event.
-
-    Parameters
-    ----------
-    service:
-        Component name (e.g. ``master``, ``query``, ``rag``).
-    query_id:
-        Correlation id for the active user query, if any.
-    """
     return structlog.get_logger().bind(service=service, query_id=query_id)

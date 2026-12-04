@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# RAGAS evaluation of the RAG service. Usage: rag/scripts/eval.sh
-# Needs Docker, Ollama and an LLM key: EVAL_LLM_API_KEY, or else OPENAI_API_KEY from master/.env (Groq).
-# Starts Qdrant + Ollama + RAG, runs tests/eval/test_ragas.py, writes tests/eval/RESULTS.md, stops everything.
 set -euo pipefail
 RAG="$(cd "$(dirname "$0")/.." && pwd)"; ROOT="$(dirname "$RAG")"
 KEY="${EVAL_LLM_API_KEY:-$(grep '^OPENAI_API_KEY=' "$ROOT/master/.env" 2>/dev/null | cut -d= -f2-)}"

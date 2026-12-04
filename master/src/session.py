@@ -1,5 +1,3 @@
-"""Per-session chat history, stored in Redis (or in memory when Redis is not running)."""
-
 from __future__ import annotations
 
 import logging
@@ -16,22 +14,20 @@ MAX_MESSAGES = 20
 
 
 class Message(BaseModel):
-    """One chat turn."""
 
     role: str
     content: str
 
 
 class SessionState(BaseModel):
-    """Everything remembered about one session."""
 
     session_id: str
     query_history: list[UserQuery] = []
     messages: list[Message] = []
+    last_index_hints: list[str] = []
 
 
 class SessionManager:
-    """Saves and loads SessionState. Keeps only the last MAX_MESSAGES messages."""
 
     def __init__(self, redis_url: str, ttl_seconds: int = 7200) -> None:
         self.redis: Redis | None = Redis.from_url(redis_url, decode_responses=True)
@@ -39,7 +35,6 @@ class SessionManager:
         self.ttl = ttl_seconds
 
     async def get(self, session_id: str) -> SessionState | None:
-        """Return the stored session, or None if it does not exist."""
         key = f"nexgen:session:{session_id}"
         raw = self.memory.get(key)
         if self.redis is not None:
@@ -50,7 +45,6 @@ class SessionManager:
         return SessionState.model_validate_json(raw) if raw else None
 
     async def put(self, state: SessionState) -> None:
-        """Store the session, trimming the history to the most recent messages."""
         state.messages = state.messages[-MAX_MESSAGES:]
         key = f"nexgen:session:{state.session_id}"
         if self.redis is not None:

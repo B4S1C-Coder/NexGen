@@ -1,9 +1,3 @@
-"""Unit tests for RepairAgent (repair.py).
-
-All tests use mocked generator and validator — no real API calls or
-Elasticsearch connections required.
-"""
-
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
@@ -16,10 +10,6 @@ from src.schema_linker import FieldMeta, SchemaContext
 from src.validator import ValidationResult
 from nexgen_shared.errors import E002KqlSyntaxError
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def make_schema_ctx() -> SchemaContext:
     return SchemaContext(
@@ -43,11 +33,6 @@ def make_invalid_result(kql: str, errors: list[str]) -> ValidationResult:
 
 
 def make_agent(generator_returns, validator_returns) -> RepairAgent:
-    """Build RepairAgent with mocked generator and validator.
-
-    generator_returns: list of str or Exception to return/raise per call
-    validator_returns: list of ValidationResult to return per call
-    """
     generator = MagicMock()
     side_effects = []
     for item in generator_returns:
@@ -63,16 +48,10 @@ def make_agent(generator_returns, validator_returns) -> RepairAgent:
     return RepairAgent(generator, validator)
 
 
-# ---------------------------------------------------------------------------
-# Tests — success cases
-# ---------------------------------------------------------------------------
-
 class TestRepairAgentSuccess:
-    """Tests where valid KQL is produced."""
 
     @pytest.mark.asyncio
     async def test_returns_kql_on_first_valid_attempt(self) -> None:
-        """Must return KQL immediately when first attempt is valid."""
         kql = 'service.name: "auth"'
         agent = make_agent(
             generator_returns=[kql],
@@ -83,7 +62,6 @@ class TestRepairAgentSuccess:
 
     @pytest.mark.asyncio
     async def test_generator_called_once_on_first_success(self) -> None:
-        """Generator must be called exactly once when first attempt succeeds."""
         kql = 'log.level: "ERROR"'
         agent = make_agent(
             generator_returns=[kql],
@@ -94,7 +72,6 @@ class TestRepairAgentSuccess:
 
     @pytest.mark.asyncio
     async def test_returns_kql_on_second_attempt(self) -> None:
-        """Must succeed on second attempt after first is invalid."""
         kql_bad = 'service.name: AND'
         kql_good = 'service.name: "auth"'
         agent = make_agent(
@@ -109,7 +86,6 @@ class TestRepairAgentSuccess:
 
     @pytest.mark.asyncio
     async def test_repair_with_count_reports_attempts(self) -> None:
-        """repair_with_count returns how many attempts were needed."""
         kql_bad = 'service.name: AND'
         kql_good = 'service.name: "auth"'
         agent = make_agent(
@@ -123,7 +99,6 @@ class TestRepairAgentSuccess:
 
     @pytest.mark.asyncio
     async def test_generator_called_twice_on_second_success(self) -> None:
-        """Generator must be called twice when second attempt succeeds."""
         kql_bad = 'bad kql'
         kql_good = 'log.level: "ERROR"'
         agent = make_agent(
@@ -137,16 +112,10 @@ class TestRepairAgentSuccess:
         assert agent._generator.generate.call_count == 2
 
 
-# ---------------------------------------------------------------------------
-# Tests — failure cases
-# ---------------------------------------------------------------------------
-
 class TestRepairAgentFailure:
-    """Tests where E002KqlSyntaxError is raised after all attempts."""
 
     @pytest.mark.asyncio
     async def test_raises_e002_after_all_attempts_fail(self) -> None:
-        """Must raise E002KqlSyntaxError when all attempts produce invalid KQL."""
         kql = 'bad kql'
         agent = make_agent(
             generator_returns=[kql, kql, kql],
@@ -161,7 +130,6 @@ class TestRepairAgentFailure:
 
     @pytest.mark.asyncio
     async def test_generator_called_max_attempts_times(self) -> None:
-        """Generator must be called exactly MAX_REPAIR_ATTEMPTS times."""
         kql = 'bad kql'
         agent = make_agent(
             generator_returns=[kql] * MAX_REPAIR_ATTEMPTS,
@@ -173,7 +141,6 @@ class TestRepairAgentFailure:
 
     @pytest.mark.asyncio
     async def test_raises_e002_when_generator_always_crashes(self) -> None:
-        """Must raise E002 when generator raises exception on every attempt."""
         agent = make_agent(
             generator_returns=[RuntimeError("api down")] * MAX_REPAIR_ATTEMPTS,
             validator_returns=[],
@@ -183,7 +150,6 @@ class TestRepairAgentFailure:
 
     @pytest.mark.asyncio
     async def test_validator_not_called_when_generator_crashes(self) -> None:
-        """Validator must not be called when generator raises exception."""
         agent = make_agent(
             generator_returns=[RuntimeError("api down")] * MAX_REPAIR_ATTEMPTS,
             validator_returns=[],
@@ -193,16 +159,10 @@ class TestRepairAgentFailure:
         agent._validator.validate.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# Tests — repair prompt behaviour
-# ---------------------------------------------------------------------------
-
 class TestRepairPromptBehaviour:
-    """Tests that errors are fed back to generator on retry."""
 
     @pytest.mark.asyncio
     async def test_second_call_includes_error_in_query(self) -> None:
-        """Second generator call must include validation errors in query."""
         kql_bad = 'bad kql'
         kql_good = 'log.level: "ERROR"'
         agent = make_agent(
@@ -219,7 +179,6 @@ class TestRepairPromptBehaviour:
 
     @pytest.mark.asyncio
     async def test_second_call_includes_original_request(self) -> None:
-        """Second generator call must still include the original question."""
         kql_bad = 'bad kql'
         kql_good = 'log.level: "ERROR"'
         agent = make_agent(
@@ -235,18 +194,11 @@ class TestRepairPromptBehaviour:
         assert "my original question" in second_call_query
 
 
-# ---------------------------------------------------------------------------
-# Tests — configuration
-# ---------------------------------------------------------------------------
-
 class TestRepairAgentConfig:
-    """Tests for max_attempts configuration."""
 
     def test_default_max_attempts_is_three(self) -> None:
-        """Default MAX_REPAIR_ATTEMPTS must be 3."""
         assert MAX_REPAIR_ATTEMPTS == 3
 
     def test_custom_max_attempts_respected(self) -> None:
-        """Custom max_attempts must be used instead of default."""
         agent = RepairAgent(MagicMock(), MagicMock(), max_attempts=1)
         assert agent._max_attempts == 1

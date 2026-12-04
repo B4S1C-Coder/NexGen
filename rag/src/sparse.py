@@ -12,7 +12,6 @@ from src.temporal import TemporalFilter
 
 
 class SparseRetriever:
-    """Retrieves context chunks using sparse BM25 vectors via Qdrant."""
 
     def __init__(self, qdrant_client: AsyncQdrantClient, settings: Settings) -> None:
         self.qdrant_client = qdrant_client
@@ -21,21 +20,10 @@ class SparseRetriever:
         self.temporal_filter = TemporalFilter()
 
     async def retrieve(self, request: KnowledgeRequest) -> list[RankedChunk]:
-        """Encodes the query into a sparse vector and fetches matching chunks from Qdrant.
-
-        Parameters:
-            request: The inbound KnowledgeRequest with semantic_query and constraints.
-
-        Returns:
-            A list of RankedChunk objects representing the search hits.
-        """
-        # 1. Encode query to sparse vector
         sparse_vector = self.sparse_encoder.encode(request.semantic_query)
         if not sparse_vector.indices:
-            # Empty sparse vector means no alphanumeric tokens
             return []
 
-        # 2. Query nexgen_bm25_terms with Qdrant filter from TemporalFilter
         qdrant_filter = self.temporal_filter.build_qdrant_filter(request)
         limit = request.max_chunks * 3
 
@@ -50,12 +38,10 @@ class SparseRetriever:
             with_payload=True,
         )
 
-        # 3. Process into RankedChunk list
         chunks: list[RankedChunk] = []
         for point in search_results:
             payload_data = point.payload or {}
             
-            # Reconstruct ChunkMetadata from payload
             metadata = ChunkMetadata(
                 chunk_id=payload_data.get("chunk_id", ""),
                 doc_id=payload_data.get("doc_id", ""),
@@ -68,7 +54,6 @@ class SparseRetriever:
                 recency_score=payload_data.get("recency_score", 1.0),
             )
 
-            # Ensure created_at is a datetime object
             from datetime import datetime
             if isinstance(metadata.created_at, str):
                 try:

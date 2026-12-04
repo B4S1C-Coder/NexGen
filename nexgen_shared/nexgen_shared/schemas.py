@@ -1,15 +1,12 @@
-"""Canonical Pydantic v2 models for inter-component JSON contracts (the only data contract between services)."""
-
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
 class UserQuery(BaseModel):
-    """Inbound user question to the Master orchestrator."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -20,7 +17,6 @@ class UserQuery(BaseModel):
 
 
 class TimeRange(BaseModel):
-    """Inclusive time window using Kibana-style bounds (e.g. ``now-30m`` … ``now``)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -29,7 +25,6 @@ class TimeRange(BaseModel):
 
 
 class SchemaContextPayload(BaseModel):
-    """Field names and sample values supplied by the Master to steer KQL generation."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -38,7 +33,6 @@ class SchemaContextPayload(BaseModel):
 
 
 class LogRetrievalRequest(BaseModel):
-    """Request to translate NL to KQL and fetch log rows from Elasticsearch."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -51,7 +45,6 @@ class LogRetrievalRequest(BaseModel):
 
 
 class LogHit(BaseModel):
-    """One masked log record; extra ES fields are preserved on (de)serialisation."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -66,7 +59,6 @@ LogRetrievalStatus = Literal["success", "partial", "failure"]
 
 
 class LogRetrievalResult(BaseModel):
-    """Outcome of KQL execution, including masked hits and status."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -81,7 +73,6 @@ class LogRetrievalResult(BaseModel):
 
 
 class KnowledgeTimeWindow(BaseModel):
-    """Upper bound on document recency for RAG retrieval."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -89,7 +80,6 @@ class KnowledgeTimeWindow(BaseModel):
 
 
 class KnowledgeRequest(BaseModel):
-    """Request to retrieve and compress organisational knowledge from the RAG pipeline."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -106,7 +96,6 @@ KnowledgeResultStatus = Literal["success", "partial", "failure"]
 
 
 class KnowledgeChunk(BaseModel):
-    """One ranked snippet from runbooks, tickets, chat, or code context."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -120,7 +109,6 @@ class KnowledgeChunk(BaseModel):
 
 
 class KnowledgeResult(BaseModel):
-    """Response from RAG with retrieved chunks and optional failure details."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -133,7 +121,6 @@ class KnowledgeResult(BaseModel):
 
 
 class RCASynthesisInput(BaseModel):
-    """Master-internal payload for the RCA synthesis step."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -145,7 +132,6 @@ class RCASynthesisInput(BaseModel):
 
 
 class RCAEvidenceItem(BaseModel):
-    """Single citation (log line, doc link, etc.) in an RCA report."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -155,7 +141,6 @@ class RCAEvidenceItem(BaseModel):
 
 
 class RCAReport(BaseModel):
-    """Final root-cause analysis returned to the user."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -167,10 +152,65 @@ class RCAReport(BaseModel):
     reasoning_trace_summary: str
     mttr_estimate_minutes: int
     generated_at: datetime
+    root_cause_service: str | None = None
+    kql_generated: str | None = None
+    anomalies: list["ServiceAnomaly"] = Field(default_factory=list)
+    timings_ms: dict[str, float] = Field(default_factory=dict)
+
+
+class AnomalyRequest(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    query_id: str
+    hits: list[LogHit]
+
+
+class ServiceAnomaly(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    service: str
+    score: Annotated[float, Field(ge=0.0, le=1.0)]
+    anomalous_lines: int
+    total_lines: int
+    onset: datetime | None = None
+    top_templates: list[str] = Field(default_factory=list)
+
+
+class AnomalyReport(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    query_id: str
+    status: LogRetrievalStatus
+    services: list[ServiceAnomaly]
+    novel_templates: int = 0
+    error: str | None = None
+
+
+AlertKind = Literal["spike", "trend", "novel"]
+
+
+class Alert(BaseModel):
+
+    model_config = ConfigDict(extra="forbid")
+
+    alert_id: str
+    service: str
+    kind: AlertKind
+    severity: Literal["warning", "critical"]
+    message: str
+    value: float
+    threshold: float
+    detected_at: datetime
+    eta_minutes: int | None = None
+
+
+RCAReport.model_rebuild()
 
 
 def _dump_load_roundtrip(model: type[BaseModel], data: dict[str, Any]) -> dict[str, Any]:
-    """Serialize to JSON-compatible dict and parse back; used in tests."""
     inst = model.model_validate(data)
     dumped = inst.model_dump(mode="json")
     return dumped

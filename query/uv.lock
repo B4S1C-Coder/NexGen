@@ -929,7 +929,7 @@ wheels = [
 [[package]]
 name = "nexgen-shared"
 version = "0.1.0"
-source = { directory = "../nexgen_shared" }
+source = { editable = "../nexgen_shared" }
 dependencies = [
     { name = "pydantic" },
     { name = "structlog" },
@@ -1359,7 +1359,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.111" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10" },
-    { name = "nexgen-shared", directory = "../nexgen_shared" },
+    { name = "nexgen-shared", editable = "../nexgen_shared" },
     { name = "openai", specifier = ">=1.0" },
     { name = "prometheus-client", specifier = ">=0.20" },
     { name = "pydantic-settings", specifier = ">=2.2" },

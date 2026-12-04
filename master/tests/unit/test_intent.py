@@ -44,3 +44,16 @@ async def test_unclear_question_asks_llm():
     with patch("src.intent.ask_json", AsyncMock(return_value=reply)):
         result = await classifier.classify("hello there")
     assert (result.logs_needed, result.docs_needed, result.used_llm) == (False, True, True)
+
+
+async def test_time_window_is_extracted():
+    from src.intent import IntentClassifier
+    result = await IntentClassifier(["payments"]).classify("why did payments fail in the last 2 hours?")
+    assert result.time_from == "now-2h" and result.index_hints == ["payments-*"]
+
+
+async def test_fail_over_is_a_how_to_not_a_symptom():
+    from src.intent import IntentClassifier
+    for q in ("How do I fail over db-primary?", "What is the runbook for a db-primary failover?", "steps to fail-over the database"):
+        result = await IntentClassifier(["db-primary"]).classify(q)
+        assert (result.logs_needed, result.docs_needed) == (False, True), q

@@ -1,11 +1,3 @@
-"""Repair Agent — Stage 5 of the NL-to-KQL pipeline.
-
-Wraps KQLGenerator and KQLValidator in a retry loop. If the generated
-KQL is invalid, the error messages are fed back to the generator so
-the LLM can correct its output. Raises E002KqlSyntaxError if all
-attempts are exhausted.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -28,20 +20,6 @@ REPAIR_PREFIX = (
 
 
 class RepairAgent:
-    """Generates and validates KQL, retrying on syntax errors.
-
-    On each attempt the KQLGenerator is called. If the KQLValidator
-    finds errors, those errors are prepended to the natural language
-    query so the LLM understands what to fix on the next attempt.
-
-    Generator exceptions and empty responses are also handled gracefully
-    — they trigger a retry with an error description rather than
-    crashing the whole pipeline.
-
-    Usage:
-        agent = RepairAgent(generator, validator)
-        kql = await agent.repair(nl, schema_ctx, examples)
-    """
 
     def __init__(
         self,
@@ -49,14 +27,6 @@ class RepairAgent:
         validator: KQLValidator,
         max_attempts: int = MAX_REPAIR_ATTEMPTS,
     ) -> None:
-        """Initialise with injected generator and validator.
-
-        Args:
-            generator:    An initialised KQLGenerator instance.
-            validator:    A KQLValidator instance.
-            max_attempts: Maximum number of generate+validate cycles.
-                          Defaults to MAX_REPAIR_ATTEMPTS (3).
-        """
         self._generator = generator
         self._validator = validator
         self._max_attempts = max_attempts
@@ -67,7 +37,6 @@ class RepairAgent:
         schema_ctx: SchemaContext,
         examples: list[FewShotExample],
     ) -> str:
-        """Generate valid KQL (see ``repair_with_count``); returns only the KQL."""
         kql, _ = await self.repair_with_count(natural_language, schema_ctx, examples)
         return kql
 
@@ -77,29 +46,6 @@ class RepairAgent:
         schema_ctx: SchemaContext,
         examples: list[FewShotExample],
     ) -> tuple[str, int]:
-        """Generate valid KQL, retrying with error feedback if invalid.
-
-        On the first attempt the natural language query is sent as-is.
-        On subsequent attempts the validation error messages are prepended
-        to the query so the LLM knows what to fix.
-
-        Generator exceptions and empty KQL responses are caught and
-        treated as invalid — they trigger a retry with error context
-        rather than propagating the exception immediately.
-
-        Args:
-            natural_language: The user's natural language query.
-            schema_ctx:       SchemaContext from SchemaLinker.
-            examples:         Few-shot examples from FewShotSelector.
-
-        Returns:
-            (kql, attempts): a KQL string that passed all KQLValidator checks,
-            and how many generation attempts it took (1 = first try).
-
-        Raises:
-            E002KqlSyntaxError: If all attempts produce invalid KQL
-                                or the generator fails on every attempt.
-        """
         current_query = natural_language
         last_result: ValidationResult | None = None
 
@@ -111,7 +57,6 @@ class RepairAgent:
                 current_query[:80],
             )
 
-            # Call generator — catch crashes so retries can continue
             try:
                 kql = await self._generator.generate(
                     current_query, schema_ctx, examples
@@ -126,7 +71,6 @@ class RepairAgent:
                 )
                 continue
 
-            # Treat empty KQL as invalid without calling the validator
             if not kql.strip():
                 logger.warning(
                     "Generator returned empty KQL on attempt %d", attempt
@@ -137,7 +81,6 @@ class RepairAgent:
                 )
                 continue
 
-            # Validate the generated KQL
             result = self._validator.validate(kql, schema_ctx)
             last_result = result
 
@@ -149,7 +92,6 @@ class RepairAgent:
                 )
                 return kql, attempt
 
-            # Build repair prompt for the next attempt
             error_summary = "\n".join(f"- {e}" for e in result.errors)
             current_query = (
                 f"{REPAIR_PREFIX}{error_summary}\n\n"
@@ -161,7 +103,6 @@ class RepairAgent:
                 result.errors,
             )
 
-        # All attempts exhausted
         errors = last_result.errors if last_result else ["Generator failed on all attempts"]
         last_kql = last_result.kql if last_result else ""
         raise E002KqlSyntaxError(

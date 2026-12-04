@@ -1,5 +1,3 @@
-"""Structlog helpers."""
-
 import logging
 
 import structlog

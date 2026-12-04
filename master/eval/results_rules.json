@@ -1,48 +1,37 @@
 {
   "mode": "rules",
   "model": null,
-  "generated_at": "2026-10-03T06:49:53+00:00",
+  "generated_at": "2026-12-01T10:04:20+00:00",
   "routing": {
-    "correct": 38,
+    "correct": 40,
     "total": 40,
     "p50_ms": 0.04,
-    "misses": [
-      {
-        "question": "What is the runbook for a db-primary failover?",
-        "expected": "docs",
-        "got": "both"
-      },
-      {
-        "question": "What does error code 53100 mean in postgres?",
-        "expected": "docs",
-        "got": "both"
-      }
-    ]
+    "misses": []
   },
   "scenarios": 24,
-  "top_candidate_correct": 12,
-  "final_correct": 17,
+  "top_candidate_correct": 17,
+  "final_correct": 23,
   "by_kind": {
     "normal": {
       "correct": 12,
       "total": 12
     },
     "trap": {
-      "correct": 5,
+      "correct": 6,
       "total": 6
     },
     "red_herring": {
-      "correct": 0,
+      "correct": 5,
       "total": 6
     }
   },
   "traps_caught": 6,
   "traps_total": 6,
-  "tokens_before": 3275,
-  "tokens_after": 2565,
-  "token_reduction_pct": 21.7,
-  "latency_p50_ms": 0.6,
-  "latency_p95_ms": 0.9,
+  "tokens_before": 3200,
+  "tokens_after": 2468,
+  "token_reduction_pct": 22.9,
+  "latency_p50_ms": 2.8,
+  "latency_p95_ms": 3.8,
   "llm_fallbacks": 0,
   "rows": [
     {
@@ -55,9 +44,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.61,
-      "tokens_before": 170,
-      "tokens_after": 124,
-      "latency_ms": 14.6,
+      "tokens_before": 163,
+      "tokens_after": 119,
+      "latency_ms": 64.1,
       "trace": "db-primary: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -70,9 +59,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.76,
-      "tokens_before": 168,
-      "tokens_after": 152,
-      "latency_ms": 0.9,
+      "tokens_before": 172,
+      "tokens_after": 155,
+      "latency_ms": 3.8,
       "trace": "db-primary: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -85,25 +74,25 @@
       "final_correct": true,
       "e008_rejections": 1,
       "confidence": 0.55,
-      "tokens_before": 184,
-      "tokens_after": 127,
-      "latency_ms": 0.8,
+      "tokens_before": 187,
+      "tokens_after": 129,
+      "latency_ms": 3.1,
       "trace": "notifications: rejected ([E008] payments does not depend on notifications) | db-primary: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "db-04",
       "kind": "red_herring",
       "expected": "db-primary",
-      "top_candidate": "redis-cache",
-      "final": "redis-cache",
-      "top_correct": false,
-      "final_correct": false,
+      "top_candidate": "db-primary",
+      "final": "db-primary",
+      "top_correct": true,
+      "final_correct": true,
       "e008_rejections": 0,
-      "confidence": 0.27,
-      "tokens_before": 167,
-      "tokens_after": 135,
-      "latency_ms": 0.7,
-      "trace": "redis-cache: accepted (topology, timing and grounding checks passed)"
+      "confidence": 0.51,
+      "tokens_before": 160,
+      "tokens_after": 128,
+      "latency_ms": 3.0,
+      "trace": "db-primary: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "auth-01",
@@ -115,9 +104,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.85,
-      "tokens_before": 155,
-      "tokens_after": 95,
-      "latency_ms": 0.6,
+      "tokens_before": 142,
+      "tokens_after": 85,
+      "latency_ms": 2.8,
       "trace": "auth-service: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -130,9 +119,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.7,
-      "tokens_before": 151,
-      "tokens_after": 95,
-      "latency_ms": 0.6,
+      "tokens_before": 139,
+      "tokens_after": 85,
+      "latency_ms": 2.7,
       "trace": "auth-service: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -143,27 +132,27 @@
       "final": "auth-service",
       "top_correct": false,
       "final_correct": true,
-      "e008_rejections": 2,
+      "e008_rejections": 1,
       "confidence": 0.65,
-      "tokens_before": 173,
-      "tokens_after": 133,
-      "latency_ms": 0.7,
-      "trace": "inventory: rejected ([E008] auth-service does not depend on inventory) | orders: rejected ([E008] auth-service does not depend on orders) | auth-service: accepted (topology, timing and grounding checks passed)"
+      "tokens_before": 167,
+      "tokens_after": 125,
+      "latency_ms": 2.8,
+      "trace": "inventory: rejected ([E008] auth-service does not depend on inventory) | auth-service: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "auth-04",
       "kind": "red_herring",
       "expected": "auth-service",
-      "top_candidate": "db-primary",
-      "final": "db-primary",
-      "top_correct": false,
-      "final_correct": false,
+      "top_candidate": "auth-service",
+      "final": "auth-service",
+      "top_correct": true,
+      "final_correct": true,
       "e008_rejections": 0,
-      "confidence": 0.34,
-      "tokens_before": 129,
-      "tokens_after": 91,
-      "latency_ms": 0.5,
-      "trace": "db-primary: accepted (topology, timing and grounding checks passed)"
+      "confidence": 0.61,
+      "tokens_before": 125,
+      "tokens_after": 86,
+      "latency_ms": 2.8,
+      "trace": "auth-service: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "cache-01",
@@ -175,9 +164,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.7,
-      "tokens_before": 141,
-      "tokens_after": 99,
-      "latency_ms": 0.5,
+      "tokens_before": 134,
+      "tokens_after": 90,
+      "latency_ms": 2.7,
       "trace": "redis-cache: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -190,9 +179,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.55,
-      "tokens_before": 127,
-      "tokens_after": 127,
-      "latency_ms": 0.9,
+      "tokens_before": 129,
+      "tokens_after": 129,
+      "latency_ms": 2.8,
       "trace": "redis-cache: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -203,27 +192,27 @@
       "final": "redis-cache",
       "top_correct": false,
       "final_correct": true,
-      "e008_rejections": 2,
+      "e008_rejections": 1,
       "confidence": 0.42,
-      "tokens_before": 128,
-      "tokens_after": 128,
-      "latency_ms": 0.6,
-      "trace": "orders: rejected ([E008] auth-service does not depend on orders) | gateway: rejected ([E008] auth-service does not depend on gateway) | redis-cache: accepted (topology, timing and grounding checks passed)"
+      "tokens_before": 135,
+      "tokens_after": 135,
+      "latency_ms": 2.5,
+      "trace": "orders: rejected ([E008] auth-service does not depend on orders) | redis-cache: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "cache-04",
       "kind": "red_herring",
       "expected": "redis-cache",
-      "top_candidate": "payments",
-      "final": "payments",
-      "top_correct": false,
-      "final_correct": false,
+      "top_candidate": "redis-cache",
+      "final": "redis-cache",
+      "top_correct": true,
+      "final_correct": true,
       "e008_rejections": 0,
-      "confidence": 0.34,
-      "tokens_before": 137,
-      "tokens_after": 99,
-      "latency_ms": 0.5,
-      "trace": "payments: accepted (topology, timing and grounding checks passed)"
+      "confidence": 0.49,
+      "tokens_before": 134,
+      "tokens_after": 94,
+      "latency_ms": 2.6,
+      "trace": "redis-cache: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "disk-01",
@@ -235,9 +224,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.73,
-      "tokens_before": 121,
-      "tokens_after": 101,
-      "latency_ms": 0.5,
+      "tokens_before": 115,
+      "tokens_after": 95,
+      "latency_ms": 2.5,
       "trace": "db-primary: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -250,9 +239,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.85,
-      "tokens_before": 120,
-      "tokens_after": 120,
-      "latency_ms": 0.5,
+      "tokens_before": 110,
+      "tokens_after": 110,
+      "latency_ms": 2.6,
       "trace": "payments: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -263,27 +252,27 @@
       "final": "db-primary",
       "top_correct": false,
       "final_correct": true,
-      "e008_rejections": 2,
+      "e008_rejections": 1,
       "confidence": 0.49,
-      "tokens_before": 130,
-      "tokens_after": 93,
-      "latency_ms": 0.5,
-      "trace": "notifications: rejected ([E008] payments does not depend on notifications) | inventory: rejected ([E008] payments does not depend on inventory) | db-primary: accepted (topology, timing and grounding checks passed)"
+      "tokens_before": 129,
+      "tokens_after": 89,
+      "latency_ms": 2.9,
+      "trace": "notifications: rejected ([E008] payments does not depend on notifications) | db-primary: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "disk-04",
       "kind": "red_herring",
       "expected": "db-primary",
-      "top_candidate": "auth-service",
-      "final": "auth-service",
-      "top_correct": false,
-      "final_correct": false,
+      "top_candidate": "db-primary",
+      "final": "db-primary",
+      "top_correct": true,
+      "final_correct": true,
       "e008_rejections": 0,
-      "confidence": 0.19,
-      "tokens_before": 170,
-      "tokens_after": 133,
-      "latency_ms": 0.7,
-      "trace": "auth-service: accepted (topology, timing and grounding checks passed)"
+      "confidence": 0.51,
+      "tokens_before": 162,
+      "tokens_after": 125,
+      "latency_ms": 3.2,
+      "trace": "db-primary: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "deploy-01",
@@ -295,9 +284,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.7,
-      "tokens_before": 115,
-      "tokens_after": 79,
-      "latency_ms": 0.5,
+      "tokens_before": 113,
+      "tokens_after": 72,
+      "latency_ms": 2.8,
       "trace": "payments: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -310,9 +299,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.55,
-      "tokens_before": 109,
-      "tokens_after": 93,
-      "latency_ms": 0.5,
+      "tokens_before": 114,
+      "tokens_after": 95,
+      "latency_ms": 2.8,
       "trace": "inventory: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -323,27 +312,27 @@
       "final": "orders",
       "top_correct": false,
       "final_correct": true,
-      "e008_rejections": 2,
+      "e008_rejections": 1,
       "confidence": 0.5,
-      "tokens_before": 128,
-      "tokens_after": 128,
-      "latency_ms": 0.6,
-      "trace": "notifications: rejected ([E008] orders does not depend on notifications) | gateway: rejected ([E008] orders does not depend on gateway) | orders: accepted (topology, timing and grounding checks passed)"
+      "tokens_before": 125,
+      "tokens_after": 125,
+      "latency_ms": 3.2,
+      "trace": "notifications: rejected ([E008] orders does not depend on notifications) | orders: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "deploy-04",
       "kind": "red_herring",
       "expected": "payments",
-      "top_candidate": "redis-cache",
-      "final": "redis-cache",
-      "top_correct": false,
-      "final_correct": false,
+      "top_candidate": "payments",
+      "final": "payments",
+      "top_correct": true,
+      "final_correct": true,
       "e008_rejections": 0,
-      "confidence": 0.25,
-      "tokens_before": 141,
-      "tokens_after": 102,
-      "latency_ms": 0.5,
-      "trace": "redis-cache: accepted (topology, timing and grounding checks passed)"
+      "confidence": 0.4,
+      "tokens_before": 128,
+      "tokens_after": 89,
+      "latency_ms": 3.0,
+      "trace": "payments: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "rate-01",
@@ -355,9 +344,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.65,
-      "tokens_before": 100,
-      "tokens_after": 66,
-      "latency_ms": 0.6,
+      "tokens_before": 107,
+      "tokens_after": 69,
+      "latency_ms": 2.6,
       "trace": "auth-service: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -370,9 +359,9 @@
       "final_correct": true,
       "e008_rejections": 0,
       "confidence": 0.85,
-      "tokens_before": 106,
-      "tokens_after": 89,
-      "latency_ms": 0.6,
+      "tokens_before": 98,
+      "tokens_after": 81,
+      "latency_ms": 2.9,
       "trace": "gateway: accepted (topology, timing and grounding checks passed)"
     },
     {
@@ -380,30 +369,30 @@
       "kind": "trap",
       "expected": "auth-service",
       "top_candidate": "notifications",
-      "final": "payments",
+      "final": "auth-service",
       "top_correct": false,
-      "final_correct": false,
-      "e008_rejections": 2,
-      "confidence": 0.46,
-      "tokens_before": 116,
-      "tokens_after": 84,
-      "latency_ms": 0.6,
-      "trace": "notifications: rejected ([E008] orders does not depend on notifications) | gateway: rejected ([E008] orders does not depend on gateway) | payments: accepted (topology, timing and grounding checks passed)"
+      "final_correct": true,
+      "e008_rejections": 1,
+      "confidence": 0.49,
+      "tokens_before": 122,
+      "tokens_after": 87,
+      "latency_ms": 3.0,
+      "trace": "notifications: rejected ([E008] orders does not depend on notifications) | auth-service: accepted (topology, timing and grounding checks passed)"
     },
     {
       "id": "rate-04",
       "kind": "red_herring",
       "expected": "auth-service",
-      "top_candidate": "redis-cache",
-      "final": "redis-cache",
+      "top_candidate": "payments",
+      "final": "payments",
       "top_correct": false,
       "final_correct": false,
       "e008_rejections": 0,
-      "confidence": 0.25,
-      "tokens_before": 89,
-      "tokens_after": 72,
-      "latency_ms": 0.5,
-      "trace": "redis-cache: accepted (topology, timing and grounding checks passed)"
+      "confidence": 0.7,
+      "tokens_before": 90,
+      "tokens_after": 71,
+      "latency_ms": 2.9,
+      "trace": "payments: accepted (topology, timing and grounding checks passed)"
     }
   ]
 }

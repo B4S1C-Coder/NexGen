@@ -16,7 +16,6 @@ async def test_jira_fetch_no_auth():
 @pytest.mark.asyncio
 @patch("httpx.AsyncClient.get")
 async def test_jira_fetch_issues(mock_get, jira_connector):
-    # Mocking httpx response
     mock_response = MagicMock()
     mock_response.raise_for_status.return_value = None
     mock_response.json.return_value = {
@@ -53,7 +52,6 @@ async def test_jira_fetch_issues(mock_get, jira_connector):
 
     docs = await jira_connector.fetch(since=None)
     
-    # 1 doc for description, 1 doc for the comment
     assert len(docs) == 2
     
     desc_doc = docs[0]

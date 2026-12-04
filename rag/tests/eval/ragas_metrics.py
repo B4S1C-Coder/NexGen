@@ -1,14 +1,3 @@
-"""
-RAGAS-style metrics for the RAG service, kept small enough to read in one sitting.
-
-Retrieval metrics are computed from labelled relevant documents (no LLM):
-  - context_precision: are the relevant chunks ranked near the top?
-  - context_recall:    were all the relevant documents retrieved?
-Answer metrics use an LLM to write an answer from the retrieved chunks and an LLM judge to check it:
-  - faithfulness:      share of the answer's claims supported by the retrieved chunks.
-  - noise_sensitivity: share of the answer's claims that are wrong when misleading chunks are added.
-"""
-
 from __future__ import annotations
 
 import json
@@ -20,9 +9,8 @@ from typing import Any
 import httpx
 
 LLM_BASE_URL = os.getenv("EVAL_LLM_BASE_URL", "https://api.groq.com/openai/v1")
-LLM_MODEL = os.getenv("EVAL_LLM_MODEL", "openai/gpt-oss-120b")  # a stronger model makes a better judge
+LLM_MODEL = os.getenv("EVAL_LLM_MODEL", "openai/gpt-oss-120b")
 
-# Plausible but wrong "documents" injected to measure noise sensitivity.
 NOISE_CHUNKS = [
     "Runbook (outdated, 2023): for any 5xx error, restart the gateway and clear the CDN cache; "
     "database failover is never required.",
@@ -32,15 +20,10 @@ NOISE_CHUNKS = [
 
 
 def doc_of(chunk_id: str) -> str:
-    """Document id of a chunk id such as ``rb-db-failover-chunk-0``."""
     return chunk_id.split("-chunk-")[0]
 
 
 def context_precision(retrieved_docs: list[str], relevant: set[str]) -> float:
-    """
-    Mean of precision@k over every rank k that holds a relevant document (as in RAGAS).
-    1.0 when all relevant chunks come before all irrelevant ones; 0.0 when none is relevant.
-    """
     hits, total = 0, 0.0
     for k, doc in enumerate(retrieved_docs, start=1):
         if doc in relevant:
@@ -50,21 +33,18 @@ def context_precision(retrieved_docs: list[str], relevant: set[str]) -> float:
 
 
 def context_recall(retrieved_docs: list[str], relevant: set[str]) -> float:
-    """Share of the relevant documents that appear anywhere in the retrieved list."""
     return len(relevant & set(retrieved_docs)) / len(relevant) if relevant else 1.0
 
 
 def claim_share(claims: list[dict[str, Any]], key: str) -> float | None:
-    """Share of judged claims where ``claim[key]`` is true; None when there are no claims."""
     return sum(bool(c.get(key)) for c in claims) / len(claims) if claims else None
 
 
 def chat_json(api_key: str, system: str, user: str) -> dict[str, Any]:
-    """One JSON-mode chat call to an OpenAI-compatible API, retrying on rate limits and timeouts."""
     def give_up(signum: int, frame: Any) -> None:
         raise TimeoutError("LLM call took longer than 150s")
 
-    signal.signal(signal.SIGALRM, give_up)  # hard deadline: a hung connection can dodge httpx's read timeout
+    signal.signal(signal.SIGALRM, give_up)
     for _ in range(6):
         signal.alarm(150)
         try:
@@ -74,7 +54,6 @@ def chat_json(api_key: str, system: str, user: str) -> dict[str, Any]:
                 json={
                     "model": LLM_MODEL, "temperature": 0, "response_format": {"type": "json_object"},
                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                    # gpt-oss models "think" before answering; low effort saves free-tier tokens
                     **({"reasoning_effort": "low"} if "gpt-oss" in LLM_MODEL else {}),
                 },
                 timeout=120,
@@ -95,7 +74,6 @@ def chat_json(api_key: str, system: str, user: str) -> dict[str, Any]:
 
 
 def answer(api_key: str, question: str, contexts: list[str]) -> str:
-    """Answer the question using only the given context chunks."""
     data = chat_json(
         api_key,
         'Answer the question using only the context. If the context does not contain the answer, say so. '
@@ -106,11 +84,6 @@ def answer(api_key: str, question: str, contexts: list[str]) -> str:
 
 
 def judge_claims(api_key: str, answer_text: str, reference: list[str], key: str) -> list[dict[str, Any]]:
-    """
-    Split the answer into short factual claims and mark each one.
-    key="supported": is the claim stated in the reference chunks?
-    key="correct":   does the claim agree with the reference (ground-truth) answer?
-    """
     data = chat_json(
         api_key,
         "Split the answer into short factual claims (ignore statements that the information is missing). "

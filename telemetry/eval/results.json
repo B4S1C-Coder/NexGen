@@ -1,0 +1,85 @@
+{
+  "generated_at": "2026-12-01T09:54:36+00:00",
+  "HDFS": {
+    "lines": 104815,
+    "format_detected": "hdfs",
+    "templates_found": 26,
+    "templates_truth": 19,
+    "parsing_grouping_accuracy": 0.999,
+    "sessions": 7940,
+    "anomalous_sessions": 313,
+    "anomalous_sessions_identical_to_a_normal_one": 178,
+    "note": "the 100k slice cuts most failures off, so these sessions cannot be told apart by any count model",
+    "session_detection (mean of 5 random 50/50 splits)": {
+      "PCA (unsupervised)": {
+        "precision": 0.973,
+        "recall": 0.346,
+        "f1": 0.504
+      },
+      "IsolationForest (unsupervised)": {
+        "precision": 0.98,
+        "recall": 0.428,
+        "f1": 0.595
+      },
+      "LogisticRegression (supervised)": {
+        "precision": 0.975,
+        "recall": 0.487,
+        "f1": 0.649
+      },
+      "DecisionTree (supervised)": {
+        "precision": 0.975,
+        "recall": 0.485,
+        "f1": 0.647
+      },
+      "Severity rule (any WARN+ line)": {
+        "precision": 0.8,
+        "recall": 0.005,
+        "f1": 0.01
+      }
+    },
+    "seconds": 5.7
+  },
+  "BGL": {
+    "lines": 2000,
+    "format_detected": "bgl",
+    "anomalous_lines": 143,
+    "templates_found": 115,
+    "windows": 199,
+    "anomalous_windows": 53,
+    "window_detection (20-line windows, step 10; mean of 5 splits)": {
+      "PCA (unsupervised)": {
+        "precision": 0.548,
+        "recall": 0.586,
+        "f1": 0.562
+      },
+      "IsolationForest (unsupervised)": {
+        "precision": 0.2,
+        "recall": 0.007,
+        "f1": 0.014
+      },
+      "LogisticRegression (supervised)": {
+        "precision": 0.845,
+        "recall": 0.808,
+        "f1": 0.824
+      },
+      "DecisionTree (supervised)": {
+        "precision": 0.683,
+        "recall": 0.696,
+        "f1": 0.682
+      },
+      "Severity rule (any WARN+ line)": {
+        "precision": 0.534,
+        "recall": 1.0,
+        "f1": 0.697
+      }
+    },
+    "live_line_detector (no training, rarity + severity)": {
+      "precision": 0.355,
+      "recall": 1.0,
+      "f1": 0.524,
+      "tp": 143,
+      "fp": 260,
+      "fn": 0
+    }
+  }
+}

@@ -43,5 +43,4 @@ line-length = 88
 strict = true
 python_version = "3.12"
 [tool.uv.sources]
-# Resolve shared contract package from the mono-repo, not PyPI.
-nexgen-shared = { path = "../nexgen_shared" }
+nexgen-shared = { path = "../nexgen_shared", editable = true }

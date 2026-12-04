@@ -10,7 +10,6 @@ from .base import BaseConnector, RawDocument, SourceType, ensure_utc
 
 
 class JiraConnector(BaseConnector):
-    """Fetch issues and comments from Jira Cloud REST API."""
 
     def __init__(self, base_url: str | None, api_token: str | None) -> None:
         self.base_url = (base_url or "").rstrip("/")
@@ -35,7 +34,6 @@ class JiraConnector(BaseConnector):
                 "Accept": "application/json",
             }
             
-            # Fetch issues
             response = await client.get(
                 "/rest/api/3/search",
                 params={"jql": jql, "maxResults": 50, "fields": "summary,description,created,updated,creator,resolution,comment"},
@@ -57,7 +55,6 @@ class JiraConnector(BaseConnector):
                 resolution_name = resolution_obj.get("name") if resolution_obj else None
                 resolution_status = "resolved" if resolution_name == "Done" else "open"
 
-                # Map issue description
                 description = self._extract_text(fields.get("description"))
                 if description:
                     documents.append(RawDocument(
@@ -76,7 +73,6 @@ class JiraConnector(BaseConnector):
                         }
                     ))
 
-                # Map comments
                 comments = fields.get("comment", {}).get("comments", [])
                 for comment in comments:
                     comment_id = comment.get("id")
@@ -112,7 +108,6 @@ class JiraConnector(BaseConnector):
     def _parse_datetime(self, raw_value: str | None) -> datetime:
         if not raw_value:
             return ensure_utc(datetime.now())
-        # Jira datetime format: 2020-01-01T00:00:00.000+0000
         candidate = raw_value.replace("+0000", "+00:00")
         try:
             return ensure_utc(datetime.fromisoformat(candidate))
@@ -120,7 +115,6 @@ class JiraConnector(BaseConnector):
             return ensure_utc(datetime.now())
 
     def _extract_text(self, adf_node: Any) -> str:
-        # Simplified Atlassian Document Format extractor
         if not adf_node:
             return ""
         if isinstance(adf_node, str):

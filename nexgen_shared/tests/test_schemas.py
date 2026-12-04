@@ -1,5 +1,3 @@
-"""Round-trip JSON serialisation for all public schemas."""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone

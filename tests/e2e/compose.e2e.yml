@@ -1,4 +1,3 @@
-# Lighter settings for running the end-to-end test on a laptop (used with docker-compose.yml).
 services:
   elasticsearch:
     environment:
