@@ -1,20 +1,37 @@
 # NexGen Master Orchestrator
 
-Takes a plain-English question about an incident, fetches logs (Query service) and docs (RAG service) in parallel,
-scores the logs for anomalies (Telemetry service), finds and verifies the root cause, and returns an `RCAReport`.
-It also serves the web console (chat + service map + error timeline + early warnings) at `/`. See [STUDY_GUIDE.md](../STUDY_GUIDE.md) for the
-design and [eval/RESULTS.md](eval/RESULTS.md) for benchmark numbers.
+Master serves the web console at `/` and turns an incident question into an `RCAReport` backed by logs and runbooks. Its telemetry subsystem handles log ingestion, anomaly scoring, and early warnings. See the [evaluation results](eval/RESULTS.md) for benchmark numbers.
+
+## Architecture
+
+The planner can request logs and runbooks in parallel. Anomaly scoring depends on the retrieved log hits. The reasoner combines the available evidence, and the validator checks the proposed cause before Master builds the report.
+
+```mermaid
+flowchart TD
+    question["Question and session context"] --> intent["Classify intent and plan tasks"]
+    intent --> executor["Execute task graph"]
+    executor --> query["Query /retrieve"]
+    executor --> rag["RAG /knowledge"]
+    query -->|Log hits| context["Assemble incident context"]
+    query -->|Log hits| detect["Master telemetry /detect"]
+    detect -->|Anomaly scores| context
+    rag -->|Runbook passages| context
+    context --> reason["Rank candidate causes"] --> validate["Validate hypothesis"] --> report["Synthesize RCAReport"]
+```
+
+### Telemetry within Master
+
+Compose runs the [telemetry code](../telemetry/src/) in a worker on port 8003. Master forwards console uploads to it and reads alerts and timelines for the dashboard. The background watcher can raise an alert before anyone opens an investigation.
 
 ```mermaid
 flowchart LR
-    Q([Question]) --> I[intent] --> P[planner] --> E[executor]
-    E -->|parallel| L[(Query /retrieve)]
-    E -->|parallel| D[(RAG /knowledge)]
-    L --> A[(Telemetry /detect)]
-    A --> C[context]
-    L --> C
-    D --> C
-    C --> R[reasoner] --> V[validator] --> S[synthesiser] --> O([RCAReport])
+    uploads["Console uploads or incoming logs"] --> ingest["Parse events and assign log templates"]
+    ingest --> es[(Elasticsearch)]
+    es -->|Recent errors and counts| watch["Scan for unusual patterns and trends"]
+    watch --> alerts["Early warnings"]
+    alerts --> dashboard["Master dashboard"]
+    es -->|Error timeline| dashboard
+    alerts -->|Optional| webhook["Alert webhook"]
 ```
 
 ## Run

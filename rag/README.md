@@ -1,21 +1,30 @@
 # NexGen RAG Service (port 8002)
 
-Finds the runbooks, incident reports and chat threads relevant to a question and returns them as a
-`KnowledgeResult`. See [../STUDY_GUIDE.md](../STUDY_GUIDE.md) for the design and
-[tests/eval/RESULTS.md](tests/eval/RESULTS.md) for evaluation numbers.
+RAG indexes runbooks, incident reports, and chat threads, then returns passages relevant to an investigation as a `KnowledgeResult`. See the [evaluation results](tests/eval/RESULTS.md) for retrieval metrics.
+
+## Architecture
+
+Ingestion and retrieval share a Qdrant collection. At query time, dense search finds semantically similar passages while sparse search matches terms such as service names and error codes.
 
 ```mermaid
-flowchart LR
-    subgraph Ingest["POST /ingest (offline)"]
-        F[data/docs/*.md<br/>Jira, Slack] --> C[connector] --> P[preprocessor<br/>chunk + tag IDs] --> Q[(Qdrant<br/>dense + BM25)]
-    end
-    subgraph Query["POST /knowledge"]
-        K([question]) --> D[dense search] & S[BM25 search]
-        D & S --> W[weighted rank fusion] --> R[cross-encoder re-rank] --> A[authority score]
-        A --> N{NLI conflict?} -- yes --> B[LLM debate] --> X
-        N -- no --> X[LLMLingua-2 compress<br/>+ restore technical IDs] --> O([KnowledgeResult])
-    end
+flowchart TD
+    docs["Local documents, Jira, or Slack"] --> ingest["Load, chunk, and tag documents"]
+    ingest --> store[("Qdrant collection")]
+    req["Master calls POST /knowledge"] --> dense["Dense vector search"]
+    req --> sparse["Sparse keyword search"]
+    store --> dense
+    store --> sparse
+    dense --> fusion["Fuse ranked results"]
+    sparse --> fusion
+    fusion --> rank["Re-rank and score source authority"]
+    rank --> conflicts{"Conflicting passages?"}
+    conflicts -->|Yes| debate["Resolve competing evidence"]
+    debate --> compress["Compress and restore technical identifiers"]
+    conflicts -->|No| compress
+    compress --> result["Return KnowledgeResult to Master"]
 ```
+
+## Run
 
 ```bash
 cd rag

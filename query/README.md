@@ -1,19 +1,23 @@
 # NexGen Query Service (NL → KQL, port 8001)
 
-Turns a natural-language log request into a Kibana KQL query, runs it on Elasticsearch, masks personal
-data, and returns a `LogRetrievalResult`. See [../STUDY_GUIDE.md](../STUDY_GUIDE.md) for the design.
+Query turns a natural-language log request from Master into Kibana Query Language (KQL), searches Elasticsearch, and returns masked log hits in a `LogRetrievalResult`.
+
+## Architecture
 
 ```mermaid
-flowchart LR
-    R([POST /retrieve]) --> S[schema_linker<br/>pick indices + fields]
-    S --> F[few_shot<br/>similar examples]
-    F --> G[generator<br/>LLM writes KQL<br/>rules if no LLM]
-    G --> V{validator<br/>syntax + known fields}
-    V -- invalid --> P[repair<br/>LLM fixes, max 3 tries] --> V
-    V -- valid --> D[kql_dsl<br/>tokenizer + parser → ES DSL]
-    D --> E[executor<br/>Elasticsearch search]
-    E --> M[pii<br/>mask emails, IPs, tokens] --> O([LogRetrievalResult])
+flowchart TD
+    req["Master calls POST /retrieve"] --> schema["Select relevant indices and fields"]
+    schema --> examples["Select similar query examples"]
+    examples --> gen["Generate KQL using a model or rules"]
+    gen --> valid{"Valid for this schema?"}
+    valid -->|Retry with validation feedback| gen
+    valid -->|Attempts exhausted| error["Return retrieval error"]
+    valid -->|Yes| dsl["Translate KQL to Elasticsearch DSL"]
+    dsl --> search["Search Elasticsearch"]
+    search --> mask["Mask personal data in log hits"] --> result["Return LogRetrievalResult to Master"]
 ```
+
+## Run
 
 ```bash
 cd query
